@@ -69,3 +69,7 @@ PS: The source code is quite hackish and hardcoded. \
 My first priority is to make an accurate clone, and not to make flexible and easily modifiable code.
 
 Big parts of the code (except GUI) are directly ported from the original FT2 source code, with permission to use a BSD 3-Clause license.
+
+# Credits
+- Original FastTracker II clone code by Olav "8bitbubsy" Sorensen ([16-bits.org](https://16-bits.org), [GitHub](https://github.com/8bitbubsy))
+- Extended fork modifications (VST2/VST3 hosting, true stereo samples, .xmv format, loop-tempo tool, build system) by T. Pitkanen / TimoP80 ([GitHub](https://github.com/TimoP80))
