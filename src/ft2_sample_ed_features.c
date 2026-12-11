@@ -100,7 +100,8 @@ static void drawLoopStretchBox(void)
 
 static void sbSetLoopStretchBeats(uint32_t pos)
 {
-	int32_t v = (int32_t)(pos - 36);
+	// scrollbar pos is stored as beats*2 (see setScrollBarPos calls below)
+	int32_t v = (int32_t)(pos / 2);
 	if (v >= 1 && v <= 16)
 		loopStretch_Beats = v;
 }
@@ -114,6 +115,13 @@ static int32_t loopStretchThread(void *ptr)
 
 	sample_t *s = &instr[editor.curInstr]->smp[editor.curSmp];
 	bool sample16Bit = !!(s->flags & SAMPLE_16BIT);
+	const bool sampleStereo = !!(s->flags & SAMPLE_STEREO);
+	const uint32_t numChannels = sampleStereo ? 2 : 1; // stereo data is interleaved L/R frames
+
+	// length/loop points are in frames for both mono and stereo, so all
+	// length math below is in frames; only the allocation and the
+	// resampling copy need the channel count.
+	const uint32_t maxFrames = ((uint32_t)MAX_SAMPLE_LEN) / numChannels;
 
 	// Compute stretch ratio so one loop cycle = loopStretch_Beats song-ticks
 	double dSampleC4Hz = getSampleC4Hz(s);
@@ -142,19 +150,19 @@ static int32_t loopStretchThread(void *ptr)
 	double dNewLoopLen = s->loopLength * dRatio;
 	if (dNewLoopLen < 2.0)
 		dNewLoopLen = 2.0;
-	if (dNewLoopLen > (double)MAX_SAMPLE_LEN)
-		dNewLoopLen = (double)MAX_SAMPLE_LEN;
+	if (dNewLoopLen > (double)maxFrames)
+		dNewLoopLen = (double)maxFrames;
 
 	const uint32_t newLoopLen = (uint32_t)round(dNewLoopLen);
 
 	// We resample the whole sample by the same ratio, keeping the loop region
 	// centered. The loopStart is scaled too, and clamped.
 	double dNewLen = s->length * dRatio;
-	if (dNewLen > (double)MAX_SAMPLE_LEN)
-		dNewLen = (double)MAX_SAMPLE_LEN;
+	if (dNewLen > (double)maxFrames)
+		dNewLen = (double)maxFrames;
 
 	const uint32_t newLen = (uint32_t)round(dNewLen);
-	if (newLen < 2 || newLen > MAX_SAMPLE_LEN || newLoopLen > newLen)
+	if (newLen < 2 || newLen > maxFrames || newLoopLen > newLen)
 	{
 		okBoxThreadSafe(0, "System message", "Resulting sample would be out of range.", NULL);
 		setMouseBusy(false);
@@ -162,7 +170,7 @@ static int32_t loopStretchThread(void *ptr)
 		return true;
 	}
 
-	if (!allocateSmpDataPtr(&sp, newLen, sample16Bit))
+	if (!allocateSmpDataPtr(&sp, newLen * numChannels, sample16Bit))
 	{
 		outOfMemory = true;
 		setMouseBusy(false);
@@ -185,10 +193,23 @@ static int32_t loopStretchThread(void *ptr)
 		const int16_t *src16 = (const int16_t *)src;
 		int16_t *dst16 = (int16_t *)dst;
 
-		for (uint32_t i = 0; i < newLen; i++)
+		if (sampleStereo) // interleaved L/R frames: copy both channels per frame
 		{
-			dst16[i] = src16[posFrac64 >> 32];
-			posFrac64 += delta64;
+			for (uint32_t i = 0; i < newLen; i++)
+			{
+				const uint32_t srcFrame = (uint32_t)(posFrac64 >> 32);
+				dst16[(i*2)+0] = src16[(srcFrame*2)+0];
+				dst16[(i*2)+1] = src16[(srcFrame*2)+1];
+				posFrac64 += delta64;
+			}
+		}
+		else
+		{
+			for (uint32_t i = 0; i < newLen; i++)
+			{
+				dst16[i] = src16[posFrac64 >> 32];
+				posFrac64 += delta64;
+			}
 		}
 	}
 	else // 8-bit
@@ -196,10 +217,23 @@ static int32_t loopStretchThread(void *ptr)
 		const int8_t *src8 = src;
 		int8_t *dst8 = dst;
 
-		for (uint32_t i = 0; i < newLen; i++)
+		if (sampleStereo) // interleaved L/R frames: copy both channels per frame
 		{
-			dst8[i] = src8[posFrac64 >> 32];
-			posFrac64 += delta64;
+			for (uint32_t i = 0; i < newLen; i++)
+			{
+				const uint32_t srcFrame = (uint32_t)(posFrac64 >> 32);
+				dst8[(i*2)+0] = src8[(srcFrame*2)+0];
+				dst8[(i*2)+1] = src8[(srcFrame*2)+1];
+				posFrac64 += delta64;
+			}
+		}
+		else
+		{
+			for (uint32_t i = 0; i < newLen; i++)
+			{
+				dst8[i] = src8[posFrac64 >> 32];
+				posFrac64 += delta64;
+			}
 		}
 	}
 
@@ -580,8 +614,8 @@ static void setupResampleBoxWidgets(void)
 
 void pbLoopStretchTempo(void)
 {
-	if (stereoEditNotSupported())
-		return;
+	// NOTE: stereo samples are supported (interleaved L/R frames are resampled
+	// per channel), so there is no stereoEditNotSupported() gate here.
 
 	if (editor.curInstr == 0 ||
 		instr[editor.curInstr] == NULL ||
@@ -605,6 +639,7 @@ void pbLoopStretchTempo(void)
 	while (ui.sysReqShown)
 	{
 		readInput();
+		handleThreadEvents(); // service worker-thread message boxes (loopStretchThread uses okBoxThreadSafe)
 		if (ui.sysReqEnterPressed)
 			pbDoLoopStretch();
 

@@ -389,6 +389,7 @@ private:
 	void updateTimeInfo(const PluginHostTransport &transport);
 	void updateLatency();
 	void updateIoChannels();
+	void sizeIoBuffers(); // (re)allocates I/O buffers for the current pin counts
 	bool openEditorWindow(int32_t width, int32_t height);
 
 	HMODULE module = nullptr;
@@ -398,6 +399,9 @@ private:
 	bool editorOpen = false;
 	bool hasEditor = false;
 	bool canReplacing = false;
+	// max. supported input/output pins; multi-out plug-ins (e.g. drum machines
+	// with individual outs) report more than 2, we mix the first pair and ignore rest
+	static constexpr int32_t kMaxVst2Pins = 64;
 	int32_t numInputs = 0, numOutputs = 0;
 	int32_t blockSize = MAX_WAV_RENDER_SAMPLES_PER_TICK;
 	float sampleRate = 44100.0f;
@@ -407,6 +411,8 @@ private:
 	std::array<float *, 2> inputChannels{};
 	std::array<float *, 2> outputChannels{};
 	std::vector<float> inputL, inputR;
+	// scratch buffers for pins beyond the first stereo pair (silence in, ignored out)
+	std::vector<std::vector<float>> auxInputBuffers, auxOutputBuffers;
 
 	std::array<ft2vst2::VstMidiEvent, 256> midiEvents{};
 	std::array<ft2vst2::VstEvent *, 256> eventPointers{};

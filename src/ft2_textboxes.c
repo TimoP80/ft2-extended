@@ -14,6 +14,7 @@
 #include "ft2_mouse.h"
 #include "ft2_bmp.h"
 #include "ft2_structs.h"
+#include "ft2_vst_search.h"
 
 textBox_t textBoxes[NUM_TEXTBOXES] =
 {
@@ -60,7 +61,13 @@ textBox_t textBoxes[NUM_TEXTBOXES] =
 	{ 486,   31, 143,  12, 2, 1, 80,         false, true },
 	{ 486,   46, 143,  12, 2, 1, 80,         false, true },
 	{ 486,   61, 143,  12, 2, 1, 80,         false, true },
-	{ 486,   76, 143,  12, 2, 1, 80,         false, true }
+	{ 486,   76, 143,  12, 2, 1, 80,         false, true },
+
+	// ------ VST PLUGIN SEARCH TEXTBOX ------
+	// x/y are set dynamically by the list that shows it (config list, master FX
+	// panel, instrument picker), the rest is fixed like any other text box
+	// x,   y,   w,   h,  tx,ty, maxc,       rmb,   cmc
+	{   0,    0, 140,  12, 2, 1, VST_SEARCH_MAXLEN, false, true }
 };
 
 static int16_t markX1, markX2;
@@ -762,6 +769,8 @@ void setupInitialTextBoxPointers(void)
 	textBoxes[TB_CONF_DEF_SAMPS_DIR].textPtr = config.samplesPath;
 	textBoxes[TB_CONF_DEF_PATTS_DIR].textPtr = config.patternsPath;
 	textBoxes[TB_CONF_DEF_TRACKS_DIR].textPtr = config.tracksPath;
+
+	textBoxes[TB_VST_SEARCH].textPtr = vstSearchQuery;
 }
 
 void setTextCursorToEnd(textBox_t *t)
@@ -1114,6 +1123,9 @@ void handleTextEditControl(SDL_Keycode keycode)
 
 		default: break;
 	}
+
+	if (mouse.lastEditBox == TB_VST_SEARCH)
+		vstSearchNotifyChanged(); // refilter the open VST plugin list
 }
 
 void handleTextEditInputChar(char textChar)
@@ -1156,6 +1168,9 @@ void handleTextEditInputChar(char textChar)
 
 			moveTextCursorRight(mouse.lastEditBox, TEXTBOX_UPDATE); // also updates textbox
 			setSongModifiedFlagIfNeeded();
+
+			if (mouse.lastEditBox == TB_VST_SEARCH)
+				vstSearchNotifyChanged(); // refilter the open VST plugin list
 		}
 	}
 }

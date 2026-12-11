@@ -102,6 +102,8 @@ bool testVST3InstrumentSelectorMouseDown(void);
 bool testVST3InstrumentEditorMouseDown(void);
 bool testVST3InstrumentListMouseDown(void);
 bool vst3InstrumentListMouseWheel(bool directionUp);
+bool testVST3InstrumentEffectsMouseDown(void);
+bool vst3InstrumentEffectsMouseWheel(bool directionUp);
 void cbInstMidiEnable(void);
 void cbInstMuteComputer(void);
 void drawInstEditorExt(void);

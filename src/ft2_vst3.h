@@ -116,6 +116,16 @@ bool vst3GetEffectPluginName(uint32_t index, char *name, uint32_t nameSize);
 bool vst3GetInstrumentPluginLabel(uint32_t index, char *label, uint32_t labelSize);
 bool vst3GetEffectPluginLabel(uint32_t index, char *label, uint32_t labelSize);
 
+// per-instrument insert effect chain: effects processed on the output of the
+// VST instrument assigned to one instrument slot
+#define MAX_INSTRUMENT_EFFECTS 4
+int32_t vst3GetInstrumentEffectCount(uint8_t instrument);
+bool vst3GetInstrumentEffectInfo(uint8_t instrument, int32_t slot, char *name, uint32_t nameSize, int32_t *pluginIndex, bool *bypassed);
+bool vst3AddInstrumentEffect(uint8_t instrument, int32_t pluginIndex);
+bool vst3RemoveInstrumentEffect(uint8_t instrument, int32_t slot);
+bool vst3SetInstrumentEffectBypass(uint8_t instrument, int32_t slot, bool bypassed);
+bool vst3OpenInstrumentEffectEditor(uint8_t instrument, int32_t slot);
+
 // master effect chain: VST3 effects inserted on the final stereo mix
 #define MAX_VST3_MASTER_EFFECTS 4
 void vst3ProcessEffects(uint32_t numSamples, float *left, float *right);

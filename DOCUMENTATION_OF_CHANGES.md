@@ -18,10 +18,10 @@ files still carry `2026-10-29 19:44`, modified/added files carry `2026-11-05` �
 
 | Area | What changed |
 |---|---|
-| Plug-in hosting (major) | New VST3 + VST2 hosts, per-instrument VST instruments, 4-slot master VST effect chain, editors, scanning, caching, `.xmv` song chunk. Windows-only; stub on other OSes. |
-| True stereo samples (major) | `SAMPLE_STEREO` is now honored end-to-end instead of being downmixed: interleaved L/R storage, stereo mixer path, stereo waveform, stereo-aware fix/convert/delta, stereo sample loaders with “Keep stereo”. |
+| Plug-in hosting (major) | New VST3 + VST2 hosts, per-instrument VST instruments, 4-slot per-instrument insert FX chains, 4-slot master VST effect chain, live plug-in search fields, multi-output VST2 support, editors, scanning, caching, `.xmv` song chunk. Windows-only; stub on other OSes. |
+| True stereo samples (major) | `SAMPLE_STEREO` is now honored end-to-end instead of being downmixed: interleaved L/R storage, stereo mixer path, stereo waveform, stereo-aware fix/convert/delta, stereo sample loaders with “Keep stereo”, stereo-aware “Loop tempo” stretch. |
 | Song format | New `.xmv` = plain `.xm` + trailing `FT2VSTXM` chunk with plug-in refs + presets. Disk Op save-mode, loader, saver, `xmv` extension registration. |
-| Sample editor feature | New “Loop tempo” / “Loop beats (song tempo)” time-stretch tool (`Loop Stretch` box). |
+| Sample editor feature | New “Loop tempo” / “Loop beats (song tempo)” time-stretch tool (`Loop Stretch` box), works on mono and interleaved stereo samples. |
 | Config/UI | New `CONFIG_SCREEN_VST3`, VST3 scan list + progress + skipped-report + master-FX panel, instrument-editor VST assignment popup, new pushbuttons/radiobuttons/scrollbars, mouse-wheel/click routing, keyboard shortcut remap. Scopes draw live VST output. WAV renderer solos per-channel VST. |
 | Build system | `CMakeLists.txt` conditional VST sources, new `make-windows.bat` (LLVM-MinGW), `vs2026_project` updated for `third_party/vst3sdk`, `NOMINMAX`, new files. New `third_party/vst3sdk/` checkout. |
 | Portability/small fixes | `SMP_DAT_OFFSET`/`SAMPLE_PAD_LENGTH` doubled for interleaved taps, `PATH_MAX` guard, `--ft2-vst3-scan-worker` early CLI path, Ctrl+F11/F12 shortcut reshuffle, stereo sysreq “Keep stereo” option. |
@@ -33,11 +33,12 @@ Files changed (35): `CMakeLists.txt`, `make-windows.bat` (new), `vs2026_project/
 `ft2_inst_ed.{c,h}`, `ft2_sample_ed.{c,h}`, `ft2_sample_ed_features.c`,
 `ft2_sample_loader.h`, `ft2_trim.c`, `ft2_video.c`, `ft2_keyboard.c`, `ft2_mouse.c`,
 `ft2_pushbuttons.{c,h}`, `ft2_radiobuttons.{c,h}`, `ft2_scrollbars.{c,h}`,
-`ft2_sysreqs.c`, `ft2_wav_renderer.c`, `scopes/ft2_scopes.{c,h}`,
+`ft2_sysreqs.c`, `ft2_wav_renderer.c`, `scopes/ft2_scopes.{c,h}`, `ft2_textboxes.{c,h}`,
 `modloaders/ft2_load_{xm,s3m}.c`, `smploaders/ft2_load_{wav,aiff,flac,mp3,ogg}.c`.
 
-Files added (7): `src/ft2_vst3.{cpp,h}` (~3362/169 lines), `src/ft2_vst2.{cpp,h}`
-(~990/421 lines), `src/ft2_plugin_instance.h` (80 lines), `src/ft2_vst3_stub.{c,cpp}`,
+Files added (8): `src/ft2_vst3.{cpp,h}` (~3500/185 lines), `src/ft2_vst2.{cpp,h}`
+(~1050/425 lines), `src/ft2_plugin_instance.h` (80 lines), `src/ft2_vst3_stub.{c,cpp}`,
+`src/ft2_vst_search.h` (shared plug-in list search state/helpers, ~30 lines),
 `third_party/vst3sdk/` (full SDK), `make-windows.bat`, `release/win32/tmp/`,
 `ft2_vst3_latest.zip` artifacts.
 
@@ -107,6 +108,10 @@ branch on VST2 vs VST3:
   `vst3InstrumentNoteOn(note→noteId)/NoteOff/AllNotesOff`, `vst3ProcessInstruments`,
   scope taps `vst3GetScopeSamples/GetScopePeak`, solo filter `vst3SetRenderSoloInstrument`
   (`VST3_RENDER_ALL=-1`, `VST3_RENDER_NONE=-2`), `vst3SetSampleRate`.
+- Instrument FX: `MAX_INSTRUMENT_EFFECTS=4`, `vst3{GetInstrumentEffectCount,
+  GetInstrumentEffectInfo,AddInstrumentEffect,RemoveInstrumentEffect,
+  SetInstrumentEffectBypass,OpenInstrumentEffectEditor}` — insert chains applied to the
+  output of the VST instrument assigned to one instrument slot.
 - Master FX: `MAX_VST3_MASTER_EFFECTS=4`, `vst3{ProcessEffects,GetMasterEffectCount,
   GetMasterEffectInfo,Add/RemoveMasterEffect,SetMasterEffectBypass,OpenMasterEffectEditor}`.
 - Song chunk: `VST3_XM_CHUNK_MAGIC="FT2VSTXM"`, `VERSION=1`, packed `vst3SongRef_t
@@ -115,7 +120,7 @@ branch on VST2 vs VST3:
 - Scan infra: `vst3{GetScanProgress,ResetScanProgress,GetSkippedPluginCount/Info,
   GetLastScanError/GetLastLoadError}`, `vst3ScannerWorkerMain()`, `vst3Cleanup()`.
 
-### 2.3 `src/ft2_vst3.cpp` (~3362 lines, `_WIN32` only)
+### 2.3 `src/ft2_vst3.cpp` (~3560 lines, `_WIN32` only)
 The orchestrator. Key design points (read from source):
 
 - Hosts both formats through `PluginHostInstance`; VST2 instances are created via
@@ -123,6 +128,15 @@ The orchestrator. Key design points (read from source):
 - Up to `MAX_VST3_INSTRUMENTS=131` instrument slots (mirrors FT2’s 1..130 + 0=none);
   per-slot `assignedInstrumentPlugins`, `instrumentInstances`, stereo delay lines for
   latency compensation, 2048-sample scope ring buffers.
+- Per-instrument insert FX: `instrumentEffects[131][MAX_INSTRUMENT_EFFECTS]` chains, each
+  slot holding its own instance, plug-in index and bypass flag. The chain runs inside
+  `vst3ProcessInstruments()` on that instrument’s rendered stereo output, *before* the
+  per-instrument latency-compensation delay. Chain latency (non-bypassed effects) is
+  added to the instrument’s latency via `instrumentChainLatency()`, and the summed
+  latency is re-evaluated in `updateLatencyCompensation()` when slots change — so dry
+  mix and other instruments stay sample-aligned. The chains mirror the master FX model
+  (contiguous slots, add appends, remove shifts down) and, like the master chain, are
+  in-memory only (not stored in `.xmv`).
 - Process-global unique `nextNoteId` so a stale note-off can never kill a new instance’s
   note after reassignment.
 - Latency model: dry mix delayed by longest plug-in latency; each instrument delayed by
@@ -141,11 +155,19 @@ categories). Features: `vst2EnumerateModule()` (safe open/close scan incl. shell
 via `effShellGetNextPlugin`), `Vst2Instance : PluginHostInstance` (MIDI queue ×256,
 `processReplacing`, chunk/bank state, latency via `effGetTailSize`/I/O props,
 HWND editor with idle timer `FT2CloneVST2EditorWindow`, UTF-8 path handling).
+Multi-output/multi-input plug-ins (e.g. drum machines with individual outs) are now
+accepted up to `kMaxVst2Pins=64` pins: the first stereo (or mono) pair is mixed into the
+tracker, every extra pin gets a real scratch buffer (`sizeIoBuffers()`, `auxInputBuffers`
+/`auxOutputBuffers`) so a plug-in that writes all pins cannot overrun, and the extra
+outputs are ignored. Previously anything outside 0..2 pins was rejected with
+“Plug-in does not have a mono/stereo layout”.
 
 ### 2.5 `src/ft2_vst3_stub.{c,cpp}` (new)
 No-op implementations of the whole `ft2_vst3.h` API for non-Windows builds
 (all return false/0; `WritePluginCache` returns true so config save is not an error;
 `WriteSongVstChunk` still writes a valid empty `FT2VSTXM` header with count=0).
+This includes the six per-instrument FX functions (count 0, add/remove/bypass/editor
+return false), so the instrument-editor FX panel simply renders as an empty chain.
 
 ---
 
@@ -206,6 +228,11 @@ plug-in cache appended to `FT2.CFG`.
 - New UI state: `vst3ScanState/Succeeded/CompletionDrawn`, progress throttle,
   plugin/skipped selection, `vst3FxPanelShown/Selected/AvailableScroll`, geometry
   `VST3_LIST_*`, `CONFIG_VST3_CACHE_MAX_SIZE=64MiB`.
+  This file also owns the shared plug-in search state (`vstSearchQuery`,
+  `vstSearchHasQuery/Clear/Match`, `vstSearchSetChangedCallback`),
+  `showVSTSearchBox()`/`hideVSTSearchBox()`, and the config page’s filtered index list
+  (`rebuildVST3PluginFilter`, `vst3PluginFilter*`) — see §5 and `src/ft2_vst_search.h`.
+  The search query is UI state only and is not saved to `FT2.CFG`.
 - New functions (see `ft2_config.h`): `rbConfigVST3`, `configScanVST3Plugins`,
   `drawVST3PluginList`, `configToggleVST3SkippedReport`, `updateVST3ScanWindow`,
   `scrollVST3PluginListUp/Down`, `sbVST3PluginSetPos`, `testVST3PluginListMouseDown`,
@@ -216,11 +243,27 @@ plug-in cache appended to `FT2.CFG`.
 
 ## 5. User-interface changes
 
-- **`ft2_inst_ed.{c,h}` (+~324 lines):** extended-instrument editor gains VST assignment
+- **`ft2_inst_ed.{c,h}` (+~790 lines):** extended-instrument editor gains VST assignment
   row + 7-row popup list (`VST3_INST_LIST_*`, entry 0 = “(Off)”), scroll clamp, highlight of
   `vst3GetAssignedInstrument(curInstr)`, `drawInstEditorExt()` plugin-name field; popup
   closed on instrument change; hit-tests `testVST3Instrument{Selector,Editor,List}MouseDown()`
   + `vst3InstrumentListMouseWheel()`.
+  The same editor gains the **per-instrument FX panel** (“Instrument VST FX:”, y=190, four
+  18-px rows from y=208, `Byp` / `Edit` / `X` per row) drawn from `drawInstEditorExt()`, with
+  `drawVST3InstrumentFxList`, `getVST3InstrumentFxCount`, `clampVST3InstrumentFxListScroll`,
+  `openVST3InstrumentFxPicker()`, `testVST3InstrumentEffectsMouseDown()` and
+  `vst3InstrumentEffectsMouseWheel()`. Both popups are mutually exclusive, close on editor
+  close and on instrument change. The effect picker reuses the shared search field
+  (`vstInstFxFilter`), and the instrument list was moved onto the same generic
+  `vstPluginFilter_t` (`vstPluginListCount/Name`, `rebuildVstPluginFilter`,
+  `vstPluginFilterIndex`) instead of its own statics.
+- **New `src/ft2_vst_search.h` (+ `ft2_config.c` state):** one shared plug-in search query
+  (`vstSearchQuery`, 32 chars, `vstSearchHasQuery/Clear/Match`, changed-callback hook) and
+  one shared text box (`TB_VST_SEARCH`, `VST_SEARCH_W/H`) positioned by whichever list is
+  open. Config VST3 page, Master FX panel, instrument picker and instrument FX picker all
+  filter live on name/vendor while typing (`rebuildVST3PluginFilter`, per-list filters keep
+  *real* plug-in indices so selection/details still work). `ft2_textboxes.c` re-notifies the
+  owner list after every edit/char. Typed text never marks the song as modified.
 - **`ft2_config.c` rendering (see §4):** VST3 list with scrollbar, `Re-scan` / `Master FX...` /
   `Skipped...` buttons, progress window, error box, skipped-report + details, 4-slot FX panel
   (`Editor/Bypass/Remove/Close` per slot).
@@ -230,9 +273,10 @@ plug-in cache appended to `FT2.CFG`.
   misc 50→48, VST3 at 63, MIDI 66→78); `RB_DISKOP_MOD_SAVEAS_XMV` (MOD/XM/XMV/WAV list).
 - **`ft2_scrollbars.{c,h}`:** `SB_VST3_PLUGIN_SCROLL` (614,18,18×116, dynamic thumb, page 10).
 - **`ft2_mouse.c`:** wheel routes to VST3 list / FX panel on config screen and to
-  `vst3InstrumentListMouseWheel()` in instrument editor; left-click order inserts
-  `testVST3FxPanelMouseDown()` then instrument VST tests before text/push/checkbox
-  handling, plus `testVST3PluginListMouseDown()` after scopes.
+  `vst3InstrumentEffectsMouseWheel()` then `vst3InstrumentListMouseWheel()` in the instrument
+  editor; left-click order inserts `testVST3FxPanelMouseDown()`, then
+  `testVST3InstrumentEffectsMouseDown()`, then the other instrument VST tests before
+  text/push/checkbox handling, plus `testVST3PluginListMouseDown()` after scopes.
 - **`ft2_keyboard.c`:** `Ctrl+F11` now opens `CONFIG_SCREEN_VST3`/`RB_CONFIG_VST3`
   (was MIDI); `Ctrl+F12` opens MIDI input (was unhandled there).
 - **`ft2_video.c`:** per-frame `updateVST3ScanWindow()` while config screen shown.
@@ -274,7 +318,7 @@ plug-in cache appended to `FT2.CFG`.
 
 ## 7. Sample editor and DSP tools
 
-`src/ft2_sample_ed.{c,h}` (+320 lines), `src/ft2_sample_ed_features.c` (+339 lines):
+`src/ft2_sample_ed.{c,h}` (+~330 lines), `src/ft2_sample_ed_features.c` (+~430 lines):
 
 - Waveform: `STEREO_SAMPLE_HEIGHT/L/R_CENTER`; `getSampleDataPeak()` per-channel;
   `drawWaveformChannel()`; stereo draws L/R halves + own center lines.
@@ -282,11 +326,20 @@ plug-in cache appended to `FT2.CFG`.
 - Copy/duplicate paths use `SAMPLE_LENGTH_{SAMPLES,BYTES}`; overwrite/cut/resize blocked for
   stereo with “Sorry, ...” boxes; new `stereoEditNotSupported()` guard wraps cut/copy/paste/
   trim/fade/volume/etc. (8 call sites).
+- `stereoEditNotSupported()` now uses `okBox()` instead of `okBoxThreadSafe()`: every caller
+  runs on the main thread, so the thread-safe variant waited for the main loop to pump a
+  message box that the main thread itself was blocking on → deadlock.
 - New **Loop tempo** tool (`PB_SAMP_EXT_LOOP_STRETCH` → `pbLoopStretchTempo()`):
   resamples whole sample so one loop cycle = N song ticks (1..16, scrollbar+arrows),
   using C4 rate (`getSampleC4Hz`) and `BPM*2/5` tick rate; `loopStretch_Beats`,
   `drawLoopStretchBox()` (current/target ticks), `loopStretchThread()` resampler,
   `pbDoLoopStretch()`, `setupLoopStretchBoxWidgets()` (Apply/Exit + beats controls).
+  It also works on **stereo samples**: lengths/loop points stay frame counts, the
+  allocation and the resample copy step by 2 for interleaved L/R frames, and the limit is
+  `MAX_SAMPLE_LEN/numChannels` frames; the old `stereoEditNotSupported()` gate is gone.
+  The beats scrollbar stores `beats*2` (half-tick steps), so `sbSetLoopStretchBeats()`
+  divides by 2. `pbLoopStretchTempo()` calls `handleThreadEvents()` in its modal loop so
+  the worker thread’s message boxes are serviced.
 
 Supporting: `ft2_trim.c` (`reallocateSmpData` with `SAMPLE_LENGTH_SAMPLES`),
 `ft2_sample_ed.h` (`stereoEditNotSupported`, `pbLoopStretchTempo`).
@@ -301,7 +354,7 @@ Supporting: `ft2_trim.c` (`reallocateSmpData` with `SAMPLE_LENGTH_SAMPLES`),
 - `ft2_trim.c`: see §7 (2-line stereo-size fix).
 - `ft2_mouse.c` / `ft2_keyboard.c` / `ft2_video.c`: see §5.
 - Unchanged behavior verified by diff: `ft2_edit`, `ft2_events`, `ft2_gui`, `ft2_tables`,
-  `ft2_textboxes`, `rtmidi`, `gfxdata`, `helpdata`, most `modloaders/smploaders` beyond
+  `rtmidi`, `gfxdata`, `helpdata`, most `modloaders/smploaders` beyond
   files listed.
 
 ---
@@ -316,6 +369,13 @@ Supporting: `ft2_trim.c` (`reallocateSmpData` with `SAMPLE_LENGTH_SAMPLES`),
 - `make-windows.bat` paths are machine-specific; `release/win32/SDL2.dll` was also
   refreshed in this tree.
 - Stereo editing is partial by design: cut/resize/overwrite/FX tools refuse stereo
-  samples; playback/mixing/display/loading/saving/rendering fully support them.
+  samples; playback/mixing/display/loading/saving/rendering and the “Loop tempo” stretch
+  fully support them.
+- Per-instrument insert FX chains stay in memory only (like the master FX chain): they are
+  not written to `.xmv` or `FT2.CFG`, so they must be re-created after restarting. They
+  apply to the output of the **VST instrument** assigned to an instrument slot, not to
+  sample-based instruments (sample playback is mixed globally, not per instrument).
+- VST2 plug-ins with more than two pins are accepted, but only the first stereo/mono output
+  pair is mixed; extra outputs are discarded.
 - Config files remain backward compatible (old sizes still load, cache optional) but new
   files are larger (config + up-to-64 MiB cache); other trackers ignore the `.xmv` tail.

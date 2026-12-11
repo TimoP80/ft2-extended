@@ -1587,6 +1587,37 @@ namespace
 
 	std::array<std::unique_ptr<PluginHostInstance>, MAX_VST3_INSTRUMENTS> instrumentInstances;
 
+	// per-instrument insert chain, processed on the instrument's own output
+	struct InstrumentEffect
+	{
+		int32_t pluginIndex = -1;
+		bool bypassed = false;
+		std::unique_ptr<PluginHostInstance> instance;
+	};
+	struct InstrumentEffectChain
+	{
+		std::array<InstrumentEffect, MAX_INSTRUMENT_EFFECTS> slots;
+		int32_t count = 0;
+	};
+	std::array<InstrumentEffectChain, MAX_VST3_INSTRUMENTS> instrumentEffects;
+
+	// reported latency of an instrument's whole chain (instrument + its effects)
+	int32_t instrumentChainLatency(int32_t instrument)
+	{
+		int32_t latency = (instrumentInstances[instrument] != nullptr) ?
+			instrumentInstances[instrument]->latencySamples : 0;
+
+		const InstrumentEffectChain &chain = instrumentEffects[instrument];
+		for (int32_t i = 0; i < chain.count; ++i)
+		{
+			const InstrumentEffect &fx = chain.slots[i];
+			if (fx.instance != nullptr && !fx.bypassed)
+				latency += fx.instance->latencySamples;
+		}
+
+		return latency;
+	}
+
 	// .xmv plug-in references/presets parsed by the module loading thread. They
 	// are applied later, on the main thread (see vst3ApplySongVstChunk()).
 	struct PendingSongInstrument
@@ -1608,18 +1639,16 @@ namespace
 	void updateLatencyCompensation()
 	{
 		int32_t maxLatency = 0;
-		for (const auto &instance : instrumentInstances)
+		for (int32_t i = 0; i < MAX_VST3_INSTRUMENTS; ++i)
 		{
-			if (instance != nullptr && instance->latencySamples > maxLatency)
-				maxLatency = instance->latencySamples;
+			const int32_t latency = instrumentChainLatency(i);
+			if (latency > maxLatency)
+				maxLatency = latency;
 		}
 
 		dryDelay.resize((size_t)maxLatency);
 		for (int32_t i = 0; i < MAX_VST3_INSTRUMENTS; ++i)
-		{
-			const int32_t latency = (instrumentInstances[i] != nullptr) ? instrumentInstances[i]->latencySamples : 0;
-			instrumentDelays[i].resize((size_t)(maxLatency - latency));
-		}
+			instrumentDelays[i].resize((size_t)(maxLatency - instrumentChainLatency(i)));
 	}
 
 	void resetLatencyCompensationBuffers()
@@ -2919,6 +2948,16 @@ void vst3ProcessInstruments(uint32_t numSamples, float *mixLeft, float *mixRight
 
 		float *outL = instance->renderedLeft();
 		float *outR = instance->renderedRight();
+
+		// run this instrument's insert chain on its output
+		InstrumentEffectChain &chain = instrumentEffects[i];
+		for (int32_t slot = 0; slot < chain.count; ++slot)
+		{
+			InstrumentEffect &fx = chain.slots[slot];
+			if (fx.instance != nullptr && !fx.bypassed)
+				fx.instance->processEffect(numSamples, outL, outR, transport);
+		}
+
 		instrumentDelays[i].processBlock(outL, outR, numSamples);
 		if (!mixToOutput)
 			continue;
@@ -2982,6 +3021,15 @@ void vst3SetSampleRate(float sampleRate)
 	{
 		if (instance != nullptr)
 			instance->setSampleRate(sampleRate);
+	}
+
+	for (auto &chain : instrumentEffects)
+	{
+		for (int32_t i = 0; i < chain.count; ++i)
+		{
+			if (chain.slots[i].instance != nullptr)
+				chain.slots[i].instance->setSampleRate(sampleRate);
+		}
 	}
 
 	for (int32_t i = 0; i < masterEffectCount; ++i)
@@ -3112,6 +3160,16 @@ extern "C" void vst3Cleanup(void)
     }
     for (auto &slot : assignedInstrumentPlugins)
         slot.store(-1, std::memory_order_relaxed);
+    for (auto &chain : instrumentEffects)
+    {
+        for (auto &fx : chain.slots)
+        {
+            fx.instance.reset();
+            fx.pluginIndex = -1;
+            fx.bypassed = false;
+        }
+        chain.count = 0;
+    }
     updateLatencyCompensation();
     masterEffectCount = 0;
     for (auto &fx : masterEffects)
@@ -3358,5 +3416,139 @@ bool vst3OpenMasterEffectEditor(int32_t slot)
 	return opened;
 #else
 	(void)slot;		return false;
+#endif
+}
+
+int32_t vst3GetInstrumentEffectCount(uint8_t instrument)
+{
+#ifdef _WIN32
+	if (instrument >= MAX_VST3_INSTRUMENTS)
+		return 0;
+
+	return instrumentEffects[instrument].count;
+#else
+	(void)instrument;		return 0;
+#endif
+}
+
+bool vst3GetInstrumentEffectInfo(uint8_t instrument, int32_t slot, char *name, uint32_t nameSize, int32_t *pluginIndex, bool *bypassed)
+{
+	if (name != nullptr && nameSize > 0)
+		name[0] = '\0';
+
+#ifdef _WIN32
+	if (instrument >= MAX_VST3_INSTRUMENTS)
+		return false;
+
+	const InstrumentEffectChain &chain = instrumentEffects[instrument];
+	if (slot < 0 || slot >= chain.count || chain.slots[slot].instance == nullptr)
+		return false;
+
+	if (name != nullptr && nameSize > 0)
+		std::snprintf(name, nameSize, "%s", chain.slots[slot].instance->pluginName.c_str());
+	if (pluginIndex != nullptr)
+		*pluginIndex = chain.slots[slot].pluginIndex;
+	if (bypassed != nullptr)
+		*bypassed = chain.slots[slot].bypassed;
+
+	return true;
+#else
+	(void)instrument; (void)slot; (void)pluginIndex; (void)bypassed;		return false;
+#endif
+}
+
+bool vst3AddInstrumentEffect(uint8_t instrument, int32_t pluginIndex)
+{
+#ifdef _WIN32
+	if (instrument >= MAX_VST3_INSTRUMENTS || pluginIndex < 0)
+		return false;
+	if (instrumentEffects[instrument].count >= MAX_INSTRUMENT_EFFECTS)
+		return false;
+
+	std::unique_ptr<PluginHostInstance> instance;
+	if (!loadEffectInstance(pluginIndex, instance))
+		return false;
+
+	lockAudio();
+	InstrumentEffectChain &chain = instrumentEffects[instrument];
+	InstrumentEffect &fx = chain.slots[chain.count];
+	fx.pluginIndex = pluginIndex;
+	fx.bypassed = false;
+	fx.instance = std::move(instance);
+	chain.count++;
+	updateLatencyCompensation();
+	unlockAudio();
+	return true;
+#else
+	(void)instrument; (void)pluginIndex;		return false;
+#endif
+}
+
+bool vst3RemoveInstrumentEffect(uint8_t instrument, int32_t slot)
+{
+#ifdef _WIN32
+	if (instrument >= MAX_VST3_INSTRUMENTS)
+		return false;
+
+	InstrumentEffectChain &chain = instrumentEffects[instrument];
+	if (slot < 0 || slot >= chain.count)
+		return false;
+
+	std::unique_ptr<PluginHostInstance> removed;
+	lockAudio();
+	removed = std::move(chain.slots[slot].instance);
+	for (int32_t i = slot; i < chain.count - 1; ++i)
+		chain.slots[i] = std::move(chain.slots[i + 1]);
+	chain.count--;
+	chain.slots[chain.count].instance.reset();
+	chain.slots[chain.count].pluginIndex = -1;
+	chain.slots[chain.count].bypassed = false;
+	updateLatencyCompensation();
+	unlockAudio();
+
+	// unload the plug-in outside the audio lock (this terminates the instance)
+	removed.reset();
+	return true;
+#else
+	(void)instrument; (void)slot;		return false;
+#endif
+}
+
+bool vst3SetInstrumentEffectBypass(uint8_t instrument, int32_t slot, bool bypassed)
+{
+#ifdef _WIN32
+	if (instrument >= MAX_VST3_INSTRUMENTS)
+		return false;
+
+	InstrumentEffectChain &chain = instrumentEffects[instrument];
+	if (slot < 0 || slot >= chain.count)
+		return false;
+
+	lockAudio();
+	chain.slots[slot].bypassed = bypassed;
+	updateLatencyCompensation(); // a bypassed effect no longer delays the chain
+	unlockAudio();
+	return true;
+#else
+	(void)instrument; (void)slot; (void)bypassed;		return false;
+#endif
+}
+
+bool vst3OpenInstrumentEffectEditor(uint8_t instrument, int32_t slot)
+{
+#ifdef _WIN32
+	if (instrument >= MAX_VST3_INSTRUMENTS)
+		return false;
+
+	InstrumentEffectChain &chain = instrumentEffects[instrument];
+	if (slot < 0 || slot >= chain.count || chain.slots[slot].instance == nullptr)
+		return false;
+
+	lockAudio();
+	const bool opened = chain.slots[slot].instance->openEditor();
+	unlockAudio();
+	return opened;
+#else
+	(void)instrument; (void)slot;		return false;
 #endif
 }

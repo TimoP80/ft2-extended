@@ -200,7 +200,10 @@ bool stereoEditNotSupported(void)
 	if (s == NULL || !(s->flags & SAMPLE_STEREO))
 		return false;
 
-	okBoxThreadSafe(0, "System message", "Sorry, this is not supported for stereo samples yet!", NULL);
+	// NOTE: all callers run on the main thread, so use okBox() here.
+	// okBoxThreadSafe() would deadlock: it waits for the main loop to pump
+	// the message box, but the main thread would be the one waiting.
+	okBox(0, "System message", "Sorry, this is not supported for stereo samples yet!", NULL);
 	return true;
 }
 

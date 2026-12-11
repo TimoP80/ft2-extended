@@ -32,6 +32,7 @@
 #include "ft2_tables.h"
 #include "ft2_bmp.h"
 #include "ft2_structs.h"
+#include "ft2_vst_search.h"
 
 config_t config; // globalized
 
@@ -52,6 +53,105 @@ static char vst3SkippedButtonText[32];
 #define VST3_LIST_H 116
 #define VST3_LIST_ROWS 10
 #define VST3_ROW_H 11
+
+// VST plugin search field geometry (shared text box, positioned per list)
+#define VST3_LIST_SEARCH_LABEL_X 170
+#define VST3_LIST_SEARCH_BOX_X 214
+#define VST3_LIST_SEARCH_BOX_Y 2
+#define VST3_FX_SEARCH_LABEL_X 400
+#define VST3_FX_SEARCH_BOX_X 442
+#define VST3_FX_SEARCH_BOX_Y 17
+
+char vstSearchQuery[VST_SEARCH_MAXLEN + 1]; // shared by all VST plugin lists
+static void (*vstSearchChangedCallback)(void) = NULL;
+
+bool vstSearchHasQuery(void)
+{
+	return vstSearchQuery[0] != '\0';
+}
+
+void vstSearchClear(void)
+{
+	vstSearchQuery[0] = '\0';
+}
+
+void vstSearchSetChangedCallback(void (*cb)(void))
+{
+	vstSearchChangedCallback = cb;
+}
+
+void vstSearchNotifyChanged(void)
+{
+	if (vstSearchChangedCallback != NULL)
+		vstSearchChangedCallback();
+}
+
+static int vstSearchToLower(int c)
+{
+	return (c >= 'A' && c <= 'Z') ? c + ('a' - 'A') : c;
+}
+
+static bool vstSearchContains(const char *haystack, const char *needle)
+{
+	if (haystack == NULL)
+		return false;
+
+	for (; *haystack != '\0'; haystack++)
+	{
+		const char *h = haystack;
+		const char *n = needle;
+		while (*n != '\0' && *h != '\0' && vstSearchToLower(*h & 0xFF) == *n)
+		{
+			h++;
+			n++;
+		}
+
+		if (*n == '\0')
+			return true;
+	}
+
+	return false;
+}
+
+bool vstSearchMatch(const char *name, const char *vendor)
+{
+	char needle[VST_SEARCH_MAXLEN + 1];
+
+	if (vstSearchQuery[0] == '\0')
+		return true;
+
+	for (int i = 0; i <= VST_SEARCH_MAXLEN; i++)
+	{
+		needle[i] = (char)vstSearchToLower(vstSearchQuery[i] & 0xFF);
+		if (vstSearchQuery[i] == '\0')
+			break;
+	}
+
+	return vstSearchContains(name, needle) || vstSearchContains(vendor, needle);
+}
+
+// positions and shows the shared VST search field, then draws it; call from
+// the draw routine of the list that currently owns it (only one list is ever
+// visible at a time, so one shared text box is enough)
+static void showVSTSearchBox(uint16_t labelX, uint16_t boxX, uint16_t boxY, void (*cb)(void))
+{
+	textOutShadow(labelX, (uint16_t)(boxY + 2), PAL_FORGRND, PAL_DSKTOP2, "Search:");
+
+	textBoxes[TB_VST_SEARCH].x = boxX;
+	textBoxes[TB_VST_SEARCH].y = boxY;
+	showTextBox(TB_VST_SEARCH);
+	vstSearchSetChangedCallback(cb);
+	drawTextBox(TB_VST_SEARCH);
+}
+
+static void hideVSTSearchBox(void)
+{
+	if (editor.editTextFlag && mouse.lastEditBox == TB_VST_SEARCH)
+		exitTextEditing();
+
+	hideTextBox(TB_VST_SEARCH);
+	vstSearchSetChangedCallback(NULL);
+}
 
 static void drawVST3ScanProgress(const vst3ScanProgress_t *progress);
 static void drawVST3ScanError(const char *error);
@@ -1160,6 +1260,8 @@ static void setConfigMiscRadioButtonStates(void)
 
 void showConfigScreen(void)
 {
+	hideVSTSearchBox(); // the VST3 page/FX panel re-shows it if needed
+
 	if (ui.extendedPatternEditor)
 		exitPatternEditorExtended();
 
@@ -1585,6 +1687,7 @@ void hideConfigScreen(void)
 	hideScrollBar(SB_PAL_CONTRAST);
 
 	// CONFIG VST3
+	hideVSTSearchBox();
 	vst3FxPanelShown = false;
 	setVST3FxPanelButtonsVisible(false);
 	hidePushButton(PB_CONFIG_VST3_SCAN);
@@ -2524,6 +2627,90 @@ static void drawVST3SkippedReport(void)
 	drawVST3SkippedDetails();
 }
 
+// filtered view of the full plugin list (rebuilt when the query or the plugin
+// count changes, so rescans are picked up automatically). The stored values are
+// real plugin indices, so selection/details keep working on them.
+static uint32_t *vst3PluginFilter = NULL;
+static uint32_t vst3PluginFilterCount = 0;
+static uint32_t vst3PluginFilterCap = 0;
+static uint32_t vst3PluginFilterSrcCount = 0xFFFFFFFF;
+static char vst3PluginFilterQuery[VST_SEARCH_MAXLEN + 1];
+
+static void rebuildVST3PluginFilter(void)
+{
+	const uint32_t pluginCount = vst3GetPluginCount();
+
+	if (pluginCount == vst3PluginFilterSrcCount && strcmp(vstSearchQuery, vst3PluginFilterQuery) == 0)
+		return; // cache is still valid
+
+	vst3PluginFilterSrcCount = pluginCount;
+	strcpy(vst3PluginFilterQuery, vstSearchQuery);
+
+	if (pluginCount > vst3PluginFilterCap)
+	{
+		uint32_t *newFilter = (uint32_t *)realloc(vst3PluginFilter, (size_t)pluginCount * sizeof (uint32_t));
+		if (newFilter != NULL)
+		{
+			vst3PluginFilter = newFilter;
+			vst3PluginFilterCap = pluginCount;
+		}
+	}
+
+	vst3PluginFilterCount = 0;
+	if (vst3PluginFilter == NULL && pluginCount > 0)
+		return; // out of memory, helpers below fall back to the unfiltered list
+
+	if (!vstSearchHasQuery())
+	{
+		for (uint32_t i = 0; i < pluginCount; i++)
+			vst3PluginFilter[i] = i;
+	}
+	else
+	{
+		vst3PluginInfo_t info;
+		for (uint32_t i = 0; i < pluginCount; i++)
+		{
+			if ((i % 100) == 0)
+			{
+			}
+			if (!vst3GetPluginInfo(i, &info))
+				continue;
+
+			if (vstSearchMatch(info.name, info.vendor))
+				vst3PluginFilter[vst3PluginFilterCount++] = i;
+		}
+	}
+}
+
+static uint32_t vst3PluginListCount(void)
+{
+	rebuildVST3PluginFilter();
+	if (vst3PluginFilter == NULL)
+		return vst3GetPluginCount(); // out of memory: unfiltered
+
+	return vst3PluginFilterCount;
+}
+
+// visible row -> real plugin index, or -1 when out of range
+static int32_t vst3PluginListIndex(uint32_t row)
+{
+	rebuildVST3PluginFilter();
+	if (vst3PluginFilter == NULL)
+		return (row < vst3GetPluginCount()) ? (int32_t)row : -1;
+
+	return (row < vst3PluginFilterCount) ? (int32_t)vst3PluginFilter[row] : -1;
+}
+
+static void configVST3ListSearchChanged(void)
+{
+	if (ui.configScreenShown && editor.currConfigScreen == CONFIG_SCREEN_VST3 &&
+		!vst3FxPanelShown && SDL_AtomicGet(&vst3ScanState) != 1)
+	{
+		setScrollBarPos(SB_VST3_PLUGIN_SCROLL, 0, DONT_TRIGGER_CALLBACK);
+		drawVST3PluginList();
+	}
+}
+
 void drawVST3PluginList(void)
 {
 	char status[64];
@@ -2534,39 +2721,58 @@ void drawVST3PluginList(void)
 
 	if (vst3SkippedReportShown)
 	{
+		hideVSTSearchBox(); // the search only filters plugins, not skipped modules
 		drawVST3SkippedReport();
 		return;
 	}
 
-	const uint32_t pluginCount = vst3GetPluginCount();
+	const uint32_t totalPlugins = vst3GetPluginCount();
+	const uint32_t pluginCount = vst3PluginListCount(); // search-filtered
 	const uint32_t instrumentCount = vst3GetInstrumentPluginCount();
 
 	vst3ScanProgress_t progress;
 	vst3GetScanProgress(&progress);
 
-	if (pluginCount > 0)
+	if (vstSearchHasQuery())
+	{
+		if (pluginCount > 0)
+			snprintf(status, sizeof(status), "%u of %u plugins", pluginCount, totalPlugins);
+		else
+			strcpy(status, "No matches");
+	}
+	else if (totalPlugins > 0)
 	{
 		if (progress.skippedPlugins > 0)
 			snprintf(status, sizeof(status), "%u plugins, %u instruments, %u skipped",
-				pluginCount, instrumentCount, progress.skippedPlugins);
+				totalPlugins, instrumentCount, progress.skippedPlugins);
 		else
-			snprintf(status, sizeof(status), "%u plugins, %u instruments", pluginCount, instrumentCount);
+			snprintf(status, sizeof(status), "%u plugins, %u instruments", totalPlugins, instrumentCount);
 	}
 	else
 		strcpy(status, "No plugins found");
 
 	drawVST3Header("Plugins:", status);
+	showVSTSearchBox(VST3_LIST_SEARCH_LABEL_X, VST3_LIST_SEARCH_BOX_X, VST3_LIST_SEARCH_BOX_Y,
+		configVST3ListSearchChanged);
 	clearRect(VST3_LIST_X, VST3_LIST_Y, VST3_LIST_W, VST3_LIST_H);
 
-	if (vst3SelectedPlugin >= (int32_t)pluginCount)
+	if (vst3SelectedPlugin >= (int32_t)totalPlugins)
 		vst3SelectedPlugin = -1;
 
 	setScrollBarEnd(SB_VST3_PLUGIN_SCROLL, pluginCount);
 
 	if (pluginCount == 0)
 	{
-		textOutClipX(116, 22, PAL_FORGRND, "No VST plugins found.", 608);
-		textOutClipX(116, 36, PAL_FORGRND, "Click Re-scan to search the standard VST folders.", 608);
+		if (vstSearchHasQuery())
+		{
+			textOutClipX(116, 22, PAL_FORGRND, "No plugins match the search.", 608);
+			textOutClipX(116, 36, PAL_FORGRND, "Clear the Search field to show all plugins.", 608);
+		}
+		else
+		{
+			textOutClipX(116, 22, PAL_FORGRND, "No VST plugins found.", 608);
+			textOutClipX(116, 36, PAL_FORGRND, "Click Re-scan to search the standard VST folders.", 608);
+		}
 		drawVST3PluginDetails();
 		return;
 	}
@@ -2574,11 +2780,11 @@ void drawVST3PluginList(void)
 	const uint32_t firstPlugin = getScrollBarPos(SB_VST3_PLUGIN_SCROLL);
 	for (uint32_t i = 0; i < VST3_LIST_ROWS; i++)
 	{
-		const uint32_t pluginIndex = firstPlugin + i;
-		if (pluginIndex >= pluginCount)
+		const int32_t pluginIndex = vst3PluginListIndex(firstPlugin + i);
+		if (pluginIndex < 0)
 			break;
 
-		if (!vst3GetPluginInfo(pluginIndex, &info))
+		if (!vst3GetPluginInfo((uint32_t)pluginIndex, &info))
 			continue;
 
 		const uint16_t y = (uint16_t)(VST3_LIST_Y + (i * VST3_ROW_H));
@@ -2601,6 +2807,8 @@ void drawVST3PluginList(void)
 static void drawVST3ScanProgress(const vst3ScanProgress_t *progress)
 {
 	char text[96];
+
+	hideVSTSearchBox();
 
 	if (progress->skippedPlugins > 0)
 		snprintf(text, sizeof(text), "Scanning %u/%u, %u skipped",
@@ -2638,6 +2846,7 @@ static void drawVST3ScanProgress(const vst3ScanProgress_t *progress)
 
 static void drawVST3ScanError(const char *error)
 {
+	hideVSTSearchBox();
 	drawVST3Header("Plugins:", "Scan failed");
 	clearRect(VST3_LIST_X, VST3_LIST_Y, VST3_LIST_W, VST3_LIST_H);
 	clearRect(114, 136, 282, 36);
@@ -2761,11 +2970,10 @@ bool testVST3PluginListMouseDown(void)
 		return true;
 	}
 
-	const uint32_t pluginCount = vst3GetPluginCount();
-	const int32_t pluginIndex = (int32_t)(getScrollBarPos(SB_VST3_PLUGIN_SCROLL) +
+	const int32_t pluginIndex = vst3PluginListIndex(getScrollBarPos(SB_VST3_PLUGIN_SCROLL) +
 		(uint32_t)((mouse.y - VST3_LIST_Y) / VST3_ROW_H));
 
-	if (pluginIndex >= (int32_t)pluginCount)
+	if (pluginIndex < 0)
 	{
 		if (vst3SelectedPlugin >= 0)
 		{
@@ -2798,10 +3006,83 @@ bool testVST3PluginListMouseDown(void)
 #define VST3_FX_AVAIL_Y 100
 #define VST3_FX_AVAIL_ROWS 6
 
+// filtered view of the effect plugin list, same cache pattern as the full list
+static uint32_t *vst3FxFilter = NULL;
+static uint32_t vst3FxFilterCount = 0;
+static uint32_t vst3FxFilterCap = 0;
+static uint32_t vst3FxFilterSrcCount = 0xFFFFFFFF;
+static char vst3FxFilterQuery[VST_SEARCH_MAXLEN + 1];
+
+static void rebuildVST3EffectFilter(void)
+{
+	const uint32_t effectCount = vst3GetEffectPluginCount();
+
+	if (effectCount == vst3FxFilterSrcCount && strcmp(vstSearchQuery, vst3FxFilterQuery) == 0)
+		return; // cache is still valid
+
+	vst3FxFilterSrcCount = effectCount;
+	strcpy(vst3FxFilterQuery, vstSearchQuery);
+
+	if (effectCount > vst3FxFilterCap)
+	{
+		uint32_t *newFilter = (uint32_t *)realloc(vst3FxFilter, (size_t)effectCount * sizeof (uint32_t));
+		if (newFilter != NULL)
+		{
+			vst3FxFilter = newFilter;
+			vst3FxFilterCap = effectCount;
+		}
+	}
+
+	vst3FxFilterCount = 0;
+	if (vst3FxFilter == NULL && effectCount > 0)
+		return; // out of memory, helpers below fall back to the unfiltered list
+
+	if (!vstSearchHasQuery())
+	{
+		for (uint32_t i = 0; i < effectCount; i++)
+			vst3FxFilter[i] = i;
+	}
+	else
+	{
+		char name[128];
+		for (uint32_t i = 0; i < effectCount; i++)
+		{
+			if (!vst3GetEffectPluginName(i, name, sizeof (name)))
+				continue;
+
+			if (vstSearchMatch(name, NULL))
+				vst3FxFilter[vst3FxFilterCount++] = i;
+		}
+	}
+}
+
 static int32_t getVST3EffectPluginCount(void)
 {
-	const uint32_t count = vst3GetEffectPluginCount();
+	rebuildVST3EffectFilter();
+
+	uint32_t count;
+	if (vst3FxFilter == NULL)
+		count = vst3GetEffectPluginCount(); // out of memory: unfiltered
+	else
+		count = vst3FxFilterCount;
+
 	return count >= 0x7FFFFFFF ? 0x7FFFFFFF : (int32_t)count;
+}
+
+// visible row -> real effect plugin index, or -1 when out of range
+static int32_t vst3FxFilterIndex(int32_t row)
+{
+	rebuildVST3EffectFilter();
+	if (vst3FxFilter == NULL)
+		return (row >= 0 && (uint32_t)row < vst3GetEffectPluginCount()) ? row : -1;
+
+	return (row >= 0 && (uint32_t)row < vst3FxFilterCount) ? (int32_t)vst3FxFilter[(uint32_t)row] : -1;
+}
+
+static void configVST3FxSearchChanged(void)
+{
+	if (ui.configScreenShown && editor.currConfigScreen == CONFIG_SCREEN_VST3 && vst3FxPanelShown)
+		drawVST3FxPanel();
 }
 
 static void clampVST3EffectListScroll(void)
@@ -2846,6 +3127,8 @@ static void drawVST3FxPanel(void)
 	drawFramework(VST3_FX_PANEL_X, VST3_FX_PANEL_Y, VST3_FX_PANEL_W, VST3_FX_PANEL_H, FRAMEWORK_TYPE1);
 
 	textOutClipX(116, 19, PAL_FORGRND, "Master effects (processed on the final stereo mix):", 610);
+	showVSTSearchBox(VST3_FX_SEARCH_LABEL_X, VST3_FX_SEARCH_BOX_X, VST3_FX_SEARCH_BOX_Y,
+		configVST3FxSearchChanged);
 	textOutClipX(116, 31, PAL_FORGRND, "Chain (click a slot to select it):", 424);
 
 	const int32_t chainCount = vst3GetMasterEffectCount();
@@ -2871,15 +3154,19 @@ static void drawVST3FxPanel(void)
 
 	if (effectCount == 0)
 	{
-		textOutClipX(VST3_FX_AVAIL_X + 2, VST3_FX_AVAIL_Y, PAL_FORGRND, "No VST3 effect plugins found. Scan for plugins first.", 600);
+		if (vstSearchHasQuery())
+			textOutClipX(VST3_FX_AVAIL_X + 2, VST3_FX_AVAIL_Y, PAL_FORGRND, "No effects match the search - clear the Search field.", 600);
+		else
+			textOutClipX(VST3_FX_AVAIL_X + 2, VST3_FX_AVAIL_Y, PAL_FORGRND, "No VST3 effect plugins found. Scan for plugins first.", 600);
+
 		setVST3FxPanelButtonsVisible(true); // the clear above wiped them
 		return;
 	}
 
 	for (int32_t i = 0; i < VST3_FX_AVAIL_ROWS; i++)
 	{
-		const int32_t index = vst3FxAvailableScroll + i;
-		if (index >= effectCount)
+		const int32_t index = vst3FxFilterIndex(vst3FxAvailableScroll + i);
+		if (index < 0)
 			break;
 
 		if (!vst3GetEffectPluginLabel((uint32_t)index, name, sizeof(name)))
@@ -3031,6 +3318,13 @@ bool testVST3FxPanelMouseDown(void)
 	if (mouseInVST3FxPanelButtons())
 		return false;
 
+	// search field (handled by the text box code)
+	if (mouse.x >= VST3_FX_SEARCH_BOX_X && mouse.x < VST3_FX_SEARCH_BOX_X + VST_SEARCH_W &&
+		mouse.y >= VST3_FX_SEARCH_BOX_Y && mouse.y < VST3_FX_SEARCH_BOX_Y + VST_SEARCH_H)
+	{
+		return false;
+	}
+
 	// chain slots (selection)
 	if (mouse.x >= VST3_FX_CHAIN_X && mouse.x < VST3_FX_CHAIN_X + VST3_FX_CHAIN_W &&
 		mouse.y >= VST3_FX_CHAIN_Y && mouse.y < VST3_FX_CHAIN_Y + (MAX_VST3_MASTER_EFFECTS * VST3_FX_ROW_H))
@@ -3044,9 +3338,9 @@ bool testVST3FxPanelMouseDown(void)
 	if (mouse.y >= VST3_FX_AVAIL_Y && mouse.y < VST3_FX_AVAIL_Y + (VST3_FX_AVAIL_ROWS * VST3_FX_ROW_H))
 	{
 		const int32_t row = (mouse.y - VST3_FX_AVAIL_Y) / VST3_FX_ROW_H;
-		const int32_t pluginIndex = vst3FxAvailableScroll + row;
+		const int32_t pluginIndex = vst3FxFilterIndex(vst3FxAvailableScroll + row);
 
-		if (pluginIndex >= 0 && pluginIndex < getVST3EffectPluginCount())
+		if (pluginIndex >= 0)
 		{
 			if (vst3GetMasterEffectCount() >= MAX_VST3_MASTER_EFFECTS)
 			{

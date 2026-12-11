@@ -23,17 +23,156 @@
 #include "ft2_structs.h"
 #include "ft2_bmp.h"
 #include "ft2_inst_ed.h"
+#include "ft2_vst_search.h"
 
 // VST3 instrument plugin list popup (shown inside the extended instrument editor)
 #define VST3_INST_LIST_X 3
 #define VST3_INST_LIST_Y 92
 #define VST3_INST_LIST_W 288
-#define VST3_INST_LIST_H 81
+#define VST3_INST_LIST_SEARCH_H 14 // search field row at the top of the popup
+#define VST3_INST_LIST_H 95
 #define VST3_INST_LIST_ROWS 7
 #define VST3_INST_LIST_ROW_H 11
+#define VST3_INST_LIST_ROWS_Y (VST3_INST_LIST_Y + 2 + VST3_INST_LIST_SEARCH_H)
+#define VST3_INST_SEARCH_LABEL_X (VST3_INST_LIST_X + 4)
+#define VST3_INST_SEARCH_BOX_X (VST3_INST_LIST_X + 48)
+#define VST3_INST_SEARCH_BOX_Y (VST3_INST_LIST_Y + 2)
+
+// per-instrument VST effect slots panel (below the MIDI settings)
+#define VST3_IFX_PANEL_Y 190
+#define VST3_IFX_PANEL_H 104
+#define VST3_IFX_ROW_Y 208
+#define VST3_IFX_ROW_H 18
+#define VST3_IFX_NAME_END 144
+#define VST3_IFX_BYP_X 150
+#define VST3_IFX_EDIT_X 184
+#define VST3_IFX_REMOVE_X 224
 
 static bool vst3InstListShown = false;
 static int32_t vst3InstListScroll = 0;
+
+// effect picker popup of the instrument insert chain
+static bool vst3InstFxListShown = false;
+static int32_t vst3InstFxListScroll = 0;
+
+static void drawVST3InstrumentList(void);
+static void drawVST3InstrumentFxList(void);
+
+enum
+{
+	VST_PLUGIN_LIST_INSTRUMENT = 0,
+	VST_PLUGIN_LIST_EFFECT = 1
+};
+
+// filtered view of a plugin list. Entry 0 ("(Off)") of the instrument list is
+// handled by the list code itself and is not part of this filter.
+typedef struct
+{
+	uint32_t *items;
+	uint32_t count;
+	uint32_t cap;
+	uint32_t srcCount;
+	char query[VST_SEARCH_MAXLEN + 1];
+} vstPluginFilter_t;
+
+static vstPluginFilter_t vstInstFilter   = { NULL, 0, 0, 0xFFFFFFFF, "" };
+static vstPluginFilter_t vstInstFxFilter = { NULL, 0, 0, 0xFFFFFFFF, "" };
+
+static uint32_t vstPluginListCount(int32_t kind)
+{
+	return (kind == VST_PLUGIN_LIST_EFFECT) ? vst3GetEffectPluginCount() : vst3GetInstrumentPluginCount();
+}
+
+static bool vstPluginListName(int32_t kind, uint32_t index, char *name, uint32_t nameSize)
+{
+	return (kind == VST_PLUGIN_LIST_EFFECT) ? vst3GetEffectPluginName(index, name, nameSize) :
+		vst3GetInstrumentPluginName(index, name, nameSize);
+}
+
+static void rebuildVstPluginFilter(vstPluginFilter_t *cache, int32_t kind)
+{
+	const uint32_t pluginCount = vstPluginListCount(kind);
+
+	if (pluginCount == cache->srcCount && strcmp(vstSearchQuery, cache->query) == 0)
+		return; // cache is still valid
+
+	cache->srcCount = pluginCount;
+	strcpy(cache->query, vstSearchQuery);
+
+	if (pluginCount > cache->cap)
+	{
+		uint32_t *newFilter = (uint32_t *)realloc(cache->items, (size_t)pluginCount * sizeof (uint32_t));
+		if (newFilter != NULL)
+		{
+			cache->items = newFilter;
+			cache->cap = pluginCount;
+		}
+	}
+
+	cache->count = 0;
+	if (cache->items == NULL && pluginCount > 0)
+		return; // out of memory, helpers below fall back to the unfiltered list
+
+	if (!vstSearchHasQuery())
+	{
+		for (uint32_t i = 0; i < pluginCount; i++)
+			cache->items[i] = i;
+	}
+	else
+	{
+		char name[128];
+		for (uint32_t i = 0; i < pluginCount; i++)
+		{
+			if (!vstPluginListName(kind, i, name, sizeof (name)))
+				continue;
+
+			if (vstSearchMatch(name, NULL))
+				cache->items[cache->count++] = i;
+		}
+	}
+}
+
+// visible filter row -> real plugin index, or -1 when out of range
+static int32_t vstPluginFilterIndex(vstPluginFilter_t *cache, int32_t kind, uint32_t row)
+{
+	rebuildVstPluginFilter(cache, kind);
+	if (cache->items == NULL)
+		return (row < vstPluginListCount(kind)) ? (int32_t)row : -1;
+
+	return (row < cache->count) ? (int32_t)cache->items[row] : -1;
+}
+
+static void instVSTSearchChanged(void)
+{
+	if (!ui.instEditorExtShown)
+		return;
+
+	if (vst3InstListShown)
+		drawVST3InstrumentList();
+	else if (vst3InstFxListShown)
+		drawVST3InstrumentFxList();
+}
+
+static void showVSTInstSearchBox(void)
+{
+	textOutShadow(VST3_INST_SEARCH_LABEL_X, (uint16_t)(VST3_INST_SEARCH_BOX_Y + 2),
+		PAL_FORGRND, PAL_DSKTOP2, "Search:");
+
+	textBoxes[TB_VST_SEARCH].x = VST3_INST_SEARCH_BOX_X;
+	textBoxes[TB_VST_SEARCH].y = VST3_INST_SEARCH_BOX_Y;
+	showTextBox(TB_VST_SEARCH);
+	vstSearchSetChangedCallback(instVSTSearchChanged);
+	drawTextBox(TB_VST_SEARCH);
+}
+
+static void hideVSTInstSearchBox(void)
+{
+	if (editor.editTextFlag && mouse.lastEditBox == TB_VST_SEARCH)
+		exitTextEditing();
+
+	hideTextBox(TB_VST_SEARCH);
+	vstSearchSetChangedCallback(NULL);
+}
 
 #ifdef _MSC_VER
 #pragma pack(push)
@@ -2193,9 +2332,11 @@ void updateInstEditor(void)
 	// update instrument editor extension
 	if (ui.instEditorExtShown)
 	{
-		if (vst3InstListShown) // close the plugin list popup on instrument change
+		if (vst3InstListShown || vst3InstFxListShown) // close the plugin list popups on instrument change
 		{
 			vst3InstListShown = false;
+			vst3InstFxListShown = false;
+			hideVSTInstSearchBox();
 			drawInstEditorExt();
 		}
 
@@ -2641,8 +2782,15 @@ void cbInstMuteComputer(void)
 
 static int32_t getVST3InstrumentListCount(void)
 {
-	// entry 0 is "(Off)", the following entries are the instrument plugins
-	const uint32_t pluginCount = vst3GetInstrumentPluginCount();
+	// entry 0 is "(Off)", the following entries are the (search-filtered) instrument plugins
+	rebuildVstPluginFilter(&vstInstFilter, VST_PLUGIN_LIST_INSTRUMENT);
+
+	uint32_t pluginCount;
+	if (vstInstFilter.items == NULL)
+		pluginCount = vst3GetInstrumentPluginCount(); // out of memory: unfiltered
+	else
+		pluginCount = vstInstFilter.count;
+
 	return pluginCount >= 0x7FFFFFFF ? 0x7FFFFFFF : (int32_t)pluginCount + 1;
 }
 
@@ -2668,9 +2816,10 @@ static void drawVST3InstrumentList(void)
 	clampVST3InstrumentListScroll();
 
 	drawFramework(VST3_INST_LIST_X, VST3_INST_LIST_Y, VST3_INST_LIST_W, VST3_INST_LIST_H, FRAMEWORK_TYPE1);
+	showVSTInstSearchBox();
 
 	const uint16_t rowX = VST3_INST_LIST_X + 4;
-	const uint16_t rowY = VST3_INST_LIST_Y + 2;
+	const uint16_t rowY = VST3_INST_LIST_ROWS_Y;
 	const uint16_t rowW = VST3_INST_LIST_W - 13;
 
 	for (int32_t i = 0; i < VST3_INST_LIST_ROWS; i++)
@@ -2679,7 +2828,9 @@ static void drawVST3InstrumentList(void)
 		if (listIndex >= count)
 			break;
 
-		const int32_t pluginIndex = listIndex - 1; // -1 = (Off)
+		// listIndex 0 is "(Off)", the rest are search-filtered plugin indices
+		const int32_t pluginIndex = (listIndex == 0) ? -1 :
+			vstPluginFilterIndex(&vstInstFilter, VST_PLUGIN_LIST_INSTRUMENT, (uint32_t)listIndex - 1);
 		const uint16_t y = (uint16_t)(rowY + (i * VST3_INST_LIST_ROW_H));
 
 		if (pluginIndex == assigned)
@@ -2692,6 +2843,10 @@ static void drawVST3InstrumentList(void)
 
 		textOutClipX(rowX + 2, y, PAL_FORGRND, name, rowX + rowW - 2);
 	}
+
+	if (count <= 1 && vstSearchHasQuery())
+		textOutClipX(rowX + 2, (uint16_t)(rowY + VST3_INST_LIST_ROW_H),
+			PAL_FORGRND, "(no matches - clear Search)", rowX + rowW - 2);
 
 	// scroll indicator
 	if (count > VST3_INST_LIST_ROWS)
@@ -2710,6 +2865,131 @@ static void drawVST3InstrumentList(void)
 		const uint16_t thumbY = (uint16_t)(barY + ((barH - thumbH) * vst3InstListScroll) / maxScroll);
 		fillRect(barX + 1, thumbY, 3, thumbH, PAL_BUTTON2);
 	}
+}
+
+static int32_t getVST3InstrumentFxListCount(void)
+{
+	rebuildVstPluginFilter(&vstInstFxFilter, VST_PLUGIN_LIST_EFFECT);
+	if (vstInstFxFilter.items == NULL)
+		return (int32_t)vst3GetEffectPluginCount(); // out of memory: unfiltered
+
+	return (int32_t)vstInstFxFilter.count;
+}
+
+static void clampVST3InstrumentFxListScroll(void)
+{
+	const int32_t maxScroll = getVST3InstrumentFxListCount() - VST3_INST_LIST_ROWS;
+
+	if (maxScroll <= 0)
+		vst3InstFxListScroll = 0;
+	else if (vst3InstFxListScroll > maxScroll)
+		vst3InstFxListScroll = maxScroll;
+
+	if (vst3InstFxListScroll < 0)
+		vst3InstFxListScroll = 0;
+}
+
+// effect picker popup of the instrument insert chain
+static void drawVST3InstrumentFxList(void)
+{
+	char name[160];
+	const int32_t count = getVST3InstrumentFxListCount();
+
+	clampVST3InstrumentFxListScroll();
+
+	drawFramework(VST3_INST_LIST_X, VST3_INST_LIST_Y, VST3_INST_LIST_W, VST3_INST_LIST_H, FRAMEWORK_TYPE1);
+	showVSTInstSearchBox();
+
+	const uint16_t rowX = VST3_INST_LIST_X + 4;
+	const uint16_t rowY = VST3_INST_LIST_ROWS_Y;
+	const uint16_t rowW = VST3_INST_LIST_W - 13;
+
+	for (int32_t i = 0; i < VST3_INST_LIST_ROWS; i++)
+	{
+		const int32_t listIndex = vst3InstFxListScroll + i;
+		if (listIndex >= count)
+			break;
+
+		const int32_t pluginIndex = vstPluginFilterIndex(&vstInstFxFilter, VST_PLUGIN_LIST_EFFECT, (uint32_t)listIndex);
+		if (pluginIndex < 0)
+			break;
+
+		const uint16_t y = (uint16_t)(rowY + (i * VST3_INST_LIST_ROW_H));
+
+		if (!vst3GetEffectPluginLabel((uint32_t)pluginIndex, name, sizeof(name)))
+			strcpy(name, "(Unavailable)");
+
+		textOutClipX(rowX + 2, y, PAL_FORGRND, name, rowX + rowW - 2);
+	}
+
+	if (count == 0)
+	{
+		textOutClipX(rowX + 2, (uint16_t)(rowY + VST3_INST_LIST_ROW_H),
+			PAL_FORGRND, vstSearchHasQuery() ? "(no matches - clear Search)" :
+			"No VST effect plugins found.", rowX + rowW - 2);
+	}
+
+	// scroll indicator
+	if (count > VST3_INST_LIST_ROWS)
+	{
+		const uint16_t barX = VST3_INST_LIST_X + VST3_INST_LIST_W - 8;
+		const uint16_t barY = rowY;
+		const uint16_t barH = VST3_INST_LIST_ROWS * VST3_INST_LIST_ROW_H;
+		const int32_t maxScroll = count - VST3_INST_LIST_ROWS;
+
+		fillRect(barX, barY, 5, barH, PAL_DSKTOP1);
+
+		uint16_t thumbH = (uint16_t)((barH * VST3_INST_LIST_ROWS) / count);
+		if (thumbH < 6)
+			thumbH = 6;
+
+		const uint16_t thumbY = (uint16_t)(barY + ((barH - thumbH) * vst3InstFxListScroll) / maxScroll);
+		fillRect(barX + 1, thumbY, 3, thumbH, PAL_BUTTON2);
+	}
+}
+
+// the insert chain of the current instrument, drawn below the MIDI settings
+static void drawVST3InstrumentFxPanel(void)
+{
+	char name[96];
+	int32_t pluginIndex;
+	bool bypassed;
+
+	drawFramework(0, VST3_IFX_PANEL_Y, 291, VST3_IFX_PANEL_H, FRAMEWORK_TYPE1);
+	textOutShadow(4, VST3_IFX_PANEL_Y + 4, PAL_FORGRND, PAL_DSKTOP2, "Instrument VST FX:");
+
+	const int32_t count = vst3GetInstrumentEffectCount((uint8_t)editor.curInstr);
+	for (int32_t i = 0; i < MAX_INSTRUMENT_EFFECTS; i++)
+	{
+		const uint16_t y = (uint16_t)(VST3_IFX_ROW_Y + (i * VST3_IFX_ROW_H));
+
+		if (i >= count)
+		{
+			// empty slot, a click adds an effect here
+			textOutClipX(4, y + 3, PAL_FORGRND, "(empty - click to add)", VST3_IFX_NAME_END);
+			continue;
+		}
+
+		if (!vst3GetInstrumentEffectInfo((uint8_t)editor.curInstr, i, name, sizeof(name), &pluginIndex, &bypassed))
+			strcpy(name, "(Unavailable)");
+
+		textOutClipX(4, y + 3, PAL_FORGRND, name, VST3_IFX_NAME_END);
+
+		drawFramework(VST3_IFX_BYP_X, y + 2, 30, 13, FRAMEWORK_TYPE1);
+		textOutShadow((uint16_t)(VST3_IFX_BYP_X + ((30 - textWidth(bypassed ? "On" : "Byp")) / 2)), y + 4,
+			PAL_FORGRND, PAL_DSKTOP2, bypassed ? "On" : "Byp");
+
+		drawFramework(VST3_IFX_EDIT_X, y + 2, 36, 13, FRAMEWORK_TYPE1);
+		textOutShadow((uint16_t)(VST3_IFX_EDIT_X + ((36 - textWidth("Edit")) / 2)), y + 4,
+			PAL_FORGRND, PAL_DSKTOP2, "Edit");
+
+		drawFramework(VST3_IFX_REMOVE_X, y + 2, 14, 13, FRAMEWORK_TYPE1);
+		textOutShadow((uint16_t)(VST3_IFX_REMOVE_X + ((14 - textWidth("X")) / 2)), y + 4,
+			PAL_FORGRND, PAL_DSKTOP2, "X");
+	}
+
+	textOutClipX(4, VST3_IFX_ROW_Y + (MAX_INSTRUMENT_EFFECTS * VST3_IFX_ROW_H) + 2,
+		PAL_FORGRND, "Byp toggles an effect, Edit opens it, X removes it.", 287);
 }
 
 void drawInstEditorExt(void)
@@ -2774,8 +3054,12 @@ void drawInstEditorExt(void)
 	drawMIDIPrg();
 	drawMIDIBend();
 
+	drawVST3InstrumentFxPanel();
+
 	if (vst3InstListShown)
 		drawVST3InstrumentList();
+	else if (vst3InstFxListShown)
+		drawVST3InstrumentFxList();
 }
 
 void showInstEditorExt(void)
@@ -2806,6 +3090,8 @@ void hideInstEditorExt(void)
 	hidePushButton(PB_INST_EXT_MIDI_BEND_UP);
 
 	vst3InstListShown = false;
+	vst3InstFxListShown = false;
+	hideVSTInstSearchBox();
 
 	ui.instEditorExtShown = false;
 	ui.scopesShown = true;
@@ -2861,6 +3147,14 @@ bool testVST3InstrumentSelectorMouseDown(void)
 	if (!ui.instEditorExtShown || mouse.y < 94 || mouse.y > 110 || mouse.x < 3 || mouse.x > 204)
 		return false;
 
+	// the open plugin list owns its search field (handled by the text box code)
+	if (vst3InstListShown &&
+		mouse.x >= VST3_INST_SEARCH_BOX_X && mouse.x < VST3_INST_SEARCH_BOX_X + VST_SEARCH_W &&
+		mouse.y >= VST3_INST_SEARCH_BOX_Y && mouse.y < VST3_INST_SEARCH_BOX_Y + VST_SEARCH_H)
+	{
+		return false;
+	}
+
 	// clicking on the instrument name area cycles through VST3 plugins
 	int32_t current = vst3GetAssignedInstrument((uint8_t)editor.curInstr);
 	int32_t next = getNextVST3InstrumentPluginIndex(current, 1);
@@ -2902,7 +3196,7 @@ bool testVST3InstrumentEditorMouseDown(void)
 
 bool testVST3InstrumentListMouseDown(void)
 {
-	if (!ui.instEditorExtShown)
+	if (!ui.instEditorExtShown || vst3InstFxListShown)
 		return false;
 
 	if (!vst3InstListShown)
@@ -2929,11 +3223,22 @@ bool testVST3InstrumentListMouseDown(void)
 		mouse.y < VST3_INST_LIST_Y || mouse.y >= VST3_INST_LIST_Y + VST3_INST_LIST_H)
 	{
 		vst3InstListShown = false;
+		hideVSTInstSearchBox();
 		drawInstEditorExt();
 		return true;
 	}
 
-	const int32_t rowIndex = (int32_t)(mouse.y - (VST3_INST_LIST_Y + 2)) / VST3_INST_LIST_ROW_H;
+	// search field (handled by the text box code)
+	if (mouse.x >= VST3_INST_SEARCH_BOX_X && mouse.x < VST3_INST_SEARCH_BOX_X + VST_SEARCH_W &&
+		mouse.y >= VST3_INST_SEARCH_BOX_Y && mouse.y < VST3_INST_SEARCH_BOX_Y + VST_SEARCH_H)
+	{
+		return false;
+	}
+
+	if (editor.editTextFlag && mouse.lastEditBox == TB_VST_SEARCH)
+		exitTextEditing(); // a list click ends searching
+
+	const int32_t rowIndex = (int32_t)(mouse.y - VST3_INST_LIST_ROWS_Y) / VST3_INST_LIST_ROW_H;
 	const int32_t listIndex = vst3InstListScroll + rowIndex;
 	if (rowIndex >= 0 && rowIndex < VST3_INST_LIST_ROWS && listIndex < getVST3InstrumentListCount())
 	{
@@ -2943,7 +3248,9 @@ bool testVST3InstrumentListMouseDown(void)
 		}
 		else
 		{
-			const int32_t pluginIndex = listIndex - 1; // -1 = (Off)
+			// listIndex 0 is "(Off)", the rest are search-filtered plugin indices
+			const int32_t pluginIndex = (listIndex == 0) ? -1 :
+				vstPluginFilterIndex(&vstInstFilter, VST_PLUGIN_LIST_INSTRUMENT, (uint32_t)listIndex - 1);
 			if (vst3AssignInstrument((uint8_t)editor.curInstr, pluginIndex))
 			{
 				updateVST3InstrumentName();
@@ -2961,6 +3268,7 @@ bool testVST3InstrumentListMouseDown(void)
 	}
 
 	vst3InstListShown = false;
+	hideVSTInstSearchBox();
 	drawInstEditorExt();
 	return true;
 }
@@ -2973,6 +3281,147 @@ bool vst3InstrumentListMouseWheel(bool directionUp)
 	vst3InstListScroll += directionUp ? -1 : 1;
 	clampVST3InstrumentListScroll();
 	drawVST3InstrumentList();
+	return true;
+}
+
+static void openVST3InstrumentFxPicker(void)
+{
+	if (vst3GetEffectPluginCount() == 0)
+	{
+		okBox(0, "VST effects", "No VST effect plugins found. Scan for plugins in Config -> VST first.", NULL);
+		return;
+	}
+
+	vst3InstListShown = false;
+	vst3InstFxListScroll = 0;
+	clampVST3InstrumentFxListScroll();
+	vst3InstFxListShown = true;
+	drawVST3InstrumentFxList();
+}
+
+bool testVST3InstrumentEffectsMouseDown(void)
+{
+	if (!ui.instEditorExtShown || vst3InstListShown)
+		return false;
+
+	if (vst3InstFxListShown)
+	{
+		// popup is open, a click outside of it closes it
+		if (mouse.x < VST3_INST_LIST_X || mouse.x >= VST3_INST_LIST_X + VST3_INST_LIST_W ||
+			mouse.y < VST3_INST_LIST_Y || mouse.y >= VST3_INST_LIST_Y + VST3_INST_LIST_H)
+		{
+			vst3InstFxListShown = false;
+			hideVSTInstSearchBox();
+			drawInstEditorExt();
+			return true;
+		}
+
+		// search field (handled by the text box code)
+		if (mouse.x >= VST3_INST_SEARCH_BOX_X && mouse.x < VST3_INST_SEARCH_BOX_X + VST_SEARCH_W &&
+			mouse.y >= VST3_INST_SEARCH_BOX_Y && mouse.y < VST3_INST_SEARCH_BOX_Y + VST_SEARCH_H)
+		{
+			return false;
+		}
+
+		if (editor.editTextFlag && mouse.lastEditBox == TB_VST_SEARCH)
+			exitTextEditing(); // a list click ends searching
+
+		const int32_t rowIndex = (int32_t)(mouse.y - VST3_INST_LIST_ROWS_Y) / VST3_INST_LIST_ROW_H;
+		const int32_t listIndex = vst3InstFxListScroll + rowIndex;
+		if (rowIndex >= 0 && rowIndex < VST3_INST_LIST_ROWS && listIndex < getVST3InstrumentFxListCount())
+		{
+			if (editor.curInstr == 0)
+			{
+				okBox(0, "VST effects", "Select an instrument slot first.", NULL);
+			}
+			else
+			{
+				const int32_t pluginIndex =
+					vstPluginFilterIndex(&vstInstFxFilter, VST_PLUGIN_LIST_EFFECT, (uint32_t)listIndex);
+				if (pluginIndex >= 0 && !vst3AddInstrumentEffect((uint8_t)editor.curInstr, pluginIndex))
+				{
+					char loadErr[256];
+					vst3GetLastLoadError(loadErr, sizeof(loadErr));
+					if (loadErr[0] != '\0')
+						okBox(0, "VST effect", loadErr, NULL);
+					else
+						okBox(0, "VST effect", "Could not load this effect plugin.", NULL);
+				}
+			}
+		}
+
+		vst3InstFxListShown = false;
+		hideVSTInstSearchBox();
+		drawInstEditorExt();
+		return true;
+	}
+
+	// insert chain panel
+	if (mouse.x >= 0 && mouse.x < 291 &&
+		mouse.y >= VST3_IFX_PANEL_Y && mouse.y < VST3_IFX_PANEL_Y + VST3_IFX_PANEL_H)
+	{
+		const int32_t row = (int32_t)(mouse.y - VST3_IFX_ROW_Y) / VST3_IFX_ROW_H;
+		const int32_t rowTop = VST3_IFX_ROW_Y + (row * VST3_IFX_ROW_H);
+
+		if (row >= 0 && row < MAX_INSTRUMENT_EFFECTS && mouse.y >= rowTop && mouse.y < rowTop + VST3_IFX_ROW_H)
+		{
+			const int32_t count = vst3GetInstrumentEffectCount((uint8_t)editor.curInstr);
+
+			if (editor.curInstr == 0)
+			{
+				okBox(0, "VST effects", "Select an instrument slot first.", NULL);
+			}
+			else if (row >= count)
+			{
+				openVST3InstrumentFxPicker();
+			}
+			else if (mouse.x >= VST3_IFX_REMOVE_X + 14)
+			{
+				// past the buttons, nothing to do
+			}
+			else if (mouse.x >= VST3_IFX_REMOVE_X)
+			{
+				if (vst3RemoveInstrumentEffect((uint8_t)editor.curInstr, row))
+					drawInstEditorExt();
+			}
+			else if (mouse.x >= VST3_IFX_EDIT_X)
+			{
+				if (!vst3OpenInstrumentEffectEditor((uint8_t)editor.curInstr, row))
+					okBox(0, "VST effect", "Could not open the plugin's editor window.", NULL);
+			}
+			else if (mouse.x >= VST3_IFX_BYP_X)
+			{
+				int32_t pluginIndex;
+				bool bypassed;
+
+				if (vst3GetInstrumentEffectInfo((uint8_t)editor.curInstr, row, NULL, 0, &pluginIndex, &bypassed))
+				{
+					if (vst3SetInstrumentEffectBypass((uint8_t)editor.curInstr, row, !bypassed))
+						drawInstEditorExt();
+				}
+			}
+			else
+			{
+				// the effect name opens the plugin's editor
+				if (!vst3OpenInstrumentEffectEditor((uint8_t)editor.curInstr, row))
+					okBox(0, "VST effect", "Could not open the plugin's editor window.", NULL);
+			}
+		}
+
+		return true; // clicks inside the panel never reach the widgets underneath
+	}
+
+	return false;
+}
+
+bool vst3InstrumentEffectsMouseWheel(bool directionUp)
+{
+	if (!ui.instEditorExtShown || !vst3InstFxListShown)
+		return false;
+
+	vst3InstFxListScroll += directionUp ? -1 : 1;
+	clampVST3InstrumentFxListScroll();
+	drawVST3InstrumentFxList();
 	return true;
 }
 

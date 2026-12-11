@@ -549,7 +549,11 @@ void mouseWheelHandler(bool directionUp)
 		if (!ui.aboutScreenShown  && !ui.helpScreenShown &&
 			!ui.configScreenShown && !ui.nibblesShown)
 		{
-			if (vst3InstrumentListMouseWheel(directionUp))
+			if (vst3InstrumentEffectsMouseWheel(directionUp))
+			{
+				// wheel event was consumed by the open VST3 effect list
+			}
+			else if (vst3InstrumentListMouseWheel(directionUp))
 			{
 				// wheel event was consumed by the open VST3 instrument list
 			}
@@ -774,6 +778,7 @@ void mouseButtonDownHandler(uint8_t mouseButton)
 	// VST3 instrument controls in the extended instrument editor
 	if (!mouse.rightButtonPressed)
 	{
+		if (testVST3InstrumentEffectsMouseDown()) return;
 		if (testVST3InstrumentListMouseDown()) return;
 		if (testVST3InstrumentEditorMouseDown()) return;
 		if (testVST3InstrumentSelectorMouseDown()) return;

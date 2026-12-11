@@ -22,6 +22,13 @@ bool vst3RemoveMasterEffect(int32_t slot) { (void)slot; return false; }
 bool vst3SetMasterEffectBypass(int32_t slot, bool bypassed) { (void)slot; (void)bypassed; return false; }
 bool vst3OpenMasterEffectEditor(int32_t slot) { (void)slot; return false; }
 
+int32_t vst3GetInstrumentEffectCount(uint8_t instrument) { (void)instrument; return 0; }
+bool vst3GetInstrumentEffectInfo(uint8_t instrument, int32_t slot, char *name, uint32_t nameSize, int32_t *pluginIndex, bool *bypassed) { (void)instrument; (void)slot; (void)name; (void)nameSize; (void)pluginIndex; (void)bypassed; return false; }
+bool vst3AddInstrumentEffect(uint8_t instrument, int32_t pluginIndex) { (void)instrument; (void)pluginIndex; return false; }
+bool vst3RemoveInstrumentEffect(uint8_t instrument, int32_t slot) { (void)instrument; (void)slot; return false; }
+bool vst3SetInstrumentEffectBypass(uint8_t instrument, int32_t slot, bool bypassed) { (void)instrument; (void)slot; (void)bypassed; return false; }
+bool vst3OpenInstrumentEffectEditor(uint8_t instrument, int32_t slot) { (void)instrument; (void)slot; return false; }
+
 int32_t vst3GetAssignedInstrument(uint8_t instrument) { (void)instrument; return -1; }
 bool vst3AssignInstrument(uint8_t instrument, int32_t pluginIndex) { (void)instrument; (void)pluginIndex; return false; }
 bool vst3OpenInstrumentEditor(uint8_t instrument) { (void)instrument; return false; }

@@ -354,9 +354,13 @@ bool Vst2Instance::initialize(const PluginLoadRequest &request)
 
 	numInputs = effect->numInputs;
 	numOutputs = effect->numOutputs;
-	if (numInputs < 0 || numInputs > 2 || numOutputs < 1 || numOutputs > 2)
+	// Multi-output plug-ins (e.g. drum machines with individual outs like
+	// Drumazon 2) report more than 2 pins. Only the first stereo pair (or the
+	// single mono pin) is mixed into the tracker; the rest get valid scratch
+	// buffers and are ignored, as the plug-in may still read/write every pin.
+	if (numInputs < 0 || numInputs > kMaxVst2Pins || numOutputs < 1 || numOutputs > kMaxVst2Pins)
 	{
-		lastErrorText = "Plug-in does not have a mono/stereo layout";
+		lastErrorText = "Plug-in has an unsupported channel layout";
 		return false;
 	}
 	if (isEffect && numInputs < 1)
@@ -387,13 +391,7 @@ bool Vst2Instance::initialize(const PluginLoadRequest &request)
 	resumed = true;
 	processing = true;
 
-	inputL.assign(blockSize, 0.0f);
-	inputR.assign(blockSize, 0.0f);
-	outputL.assign(blockSize, 0.0f);
-	outputR.assign(blockSize, 0.0f);
-
-	inputChannels = { inputL.data(), inputR.data() };
-	outputChannels = { outputL.data(), outputR.data() };
+	sizeIoBuffers();
 
 	updateLatency();
 	return true;
@@ -435,14 +433,33 @@ void Vst2Instance::updateLatency()
 	latencySamples = latency;
 }
 
+void Vst2Instance::sizeIoBuffers()
+{
+	inputL.assign(blockSize, 0.0f);
+	inputR.assign(blockSize, 0.0f);
+	outputL.assign(blockSize, 0.0f);
+	outputR.assign(blockSize, 0.0f);
+
+	// the plug-in may touch every reported pin, so back the extra pins
+	// with real buffers (silence fed in, output discarded)
+	auxInputBuffers.assign((numInputs > 2) ? static_cast<size_t>(numInputs - 2) : 0,
+		std::vector<float>(static_cast<size_t>(blockSize), 0.0f));
+	auxOutputBuffers.assign((numOutputs > 2) ? static_cast<size_t>(numOutputs - 2) : 0,
+		std::vector<float>(static_cast<size_t>(blockSize), 0.0f));
+
+	inputChannels = { inputL.data(), inputR.data() };
+	outputChannels = { outputL.data(), outputR.data() };
+}
+
 void Vst2Instance::updateIoChannels()
 {
 	if (effect == nullptr)
 		return;
 
-	numInputs = std::clamp<int32_t>(effect->numInputs, 0, 2);
-	numOutputs = std::clamp<int32_t>(effect->numOutputs, 1, 2);
+	numInputs = std::clamp<int32_t>(effect->numInputs, 0, kMaxVst2Pins);
+	numOutputs = std::clamp<int32_t>(effect->numOutputs, 1, kMaxVst2Pins);
 	outputChannelCount = (numOutputs > 1) ? 2 : 1;
+	sizeIoBuffers();
 }
 
 void Vst2Instance::addMidiEvent(uint8_t status, uint8_t data1, uint8_t data2)
@@ -583,8 +600,18 @@ bool Vst2Instance::process(uint32_t numSamples, float *scopeBuffer, std::atomic<
 	std::fill(outputL.begin(), outputL.begin() + numSamples, 0.0f);
 	std::fill(outputR.begin(), outputR.begin() + numSamples, 0.0f);
 
-	float *inputs[2] = { inputL.data(), inputR.data() };
-	float *outputs[2] = { outputL.data(), outputR.data() };
+	// hand the plug-in one valid buffer per reported pin; only the first
+	// stereo pair ends up in the tracker, extra pins get silence / are ignored
+	float *inputs[kMaxVst2Pins] = { inputL.data(), inputR.data() };
+	for (int32_t i = 2; i < numInputs; i++)
+	{
+		auto &buf = auxInputBuffers[static_cast<size_t>(i - 2)];
+		std::fill(buf.begin(), buf.begin() + numSamples, 0.0f);
+		inputs[i] = buf.data();
+	}
+	float *outputs[kMaxVst2Pins] = { outputL.data(), outputR.data() };
+	for (int32_t i = 2; i < numOutputs; i++)
+		outputs[i] = auxOutputBuffers[static_cast<size_t>(i - 2)].data();
 	effect->processReplacing(effect, inputs, outputs, static_cast<VstInt32>(numSamples));
 
 	if (numOutputs < 2)
@@ -630,8 +657,16 @@ void Vst2Instance::processEffect(uint32_t numSamples, float *left, float *right,
 	std::fill(outputL.begin(), outputL.begin() + numSamples, 0.0f);
 	std::fill(outputR.begin(), outputR.begin() + numSamples, 0.0f);
 
-	float *inputs[2] = { inputL.data(), inputR.data() };
-	float *outputs[2] = { outputL.data(), outputR.data() };
+	float *inputs[kMaxVst2Pins] = { inputL.data(), inputR.data() };
+	for (int32_t i = 2; i < numInputs; i++)
+	{
+		auto &buf = auxInputBuffers[static_cast<size_t>(i - 2)];
+		std::fill(buf.begin(), buf.begin() + numSamples, 0.0f);
+		inputs[i] = buf.data();
+	}
+	float *outputs[kMaxVst2Pins] = { outputL.data(), outputR.data() };
+	for (int32_t i = 2; i < numOutputs; i++)
+		outputs[i] = auxOutputBuffers[static_cast<size_t>(i - 2)].data();
 	effect->processReplacing(effect, inputs, outputs, static_cast<VstInt32>(numSamples));
 
 	if (numOutputs > 1)

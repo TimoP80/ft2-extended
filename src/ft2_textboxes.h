@@ -33,6 +33,8 @@ enum // TEXTBOXES
 	TB_CONF_DEF_PATTS_DIR,
 	TB_CONF_DEF_TRACKS_DIR,
 
+	TB_VST_SEARCH, // VST plugin search field (positioned dynamically, see showVSTSearchBox())
+
 	NUM_TEXTBOXES
 };
 
