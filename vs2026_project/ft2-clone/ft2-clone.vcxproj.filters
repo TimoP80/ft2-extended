@@ -21,6 +21,7 @@
     <ClCompile Include="..\..\src\ft2_palette.c" />
     <ClCompile Include="..\..\src\ft2_pattern_draw.c" />
     <ClCompile Include="..\..\src\ft2_pattern_ed.c" />
+    <ClCompile Include="..\..\src\ft2_plugin_cache.c" />
     <ClCompile Include="..\..\src\ft2_pushbuttons.c" />
     <ClCompile Include="..\..\src\ft2_radiobuttons.c" />
     <ClCompile Include="..\..\src\ft2_replayer.c" />
@@ -38,6 +39,7 @@
     <ClCompile Include="..\..\src\ft2_unicode.c" />
     <ClCompile Include="..\..\src\ft2_video.c" />
     <ClCompile Include="..\..\src\ft2_wav_renderer.c" />
+    <ClCompile Include="..\..\src\ft2_xmv.c" />
     <ClCompile Include="..\..\src\rtmidi\RtMidi.cpp">
       <Filter>rtmidi</Filter>
     </ClCompile>
@@ -266,10 +268,19 @@
     <ClInclude Include="..\..\src\ft2_vst3.h">
       <Filter>headers</Filter>
     </ClInclude>
+    <ClInclude Include="..\..\src\ft2_vst_search.h">
+      <Filter>headers</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\src\ft2_plugin_cache.h">
+      <Filter>headers</Filter>
+    </ClInclude>
     <ClInclude Include="..\..\src\ft2_plugin_instance.h">
       <Filter>headers</Filter>
     </ClInclude>
     <ClInclude Include="..\..\src\ft2_wav_renderer.h">
+      <Filter>headers</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\src\ft2_xmv.h">
       <Filter>headers</Filter>
     </ClInclude>
     <ClInclude Include="..\..\src\mixer\ft2_mix.h">

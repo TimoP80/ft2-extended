@@ -2654,6 +2654,15 @@ static void rebuildVST3PluginFilter(void)
 			vst3PluginFilter = newFilter;
 			vst3PluginFilterCap = pluginCount;
 		}
+		else
+		{
+			// the live buffer is smaller than pluginCount: drop it, otherwise the
+			// fill loop below would overflow it; helpers fall back to the
+			// unfiltered list while the pointer is NULL
+			free(vst3PluginFilter);
+			vst3PluginFilter = NULL;
+			vst3PluginFilterCap = 0;
+		}
 	}
 
 	vst3PluginFilterCount = 0;
@@ -2670,9 +2679,6 @@ static void rebuildVST3PluginFilter(void)
 		vst3PluginInfo_t info;
 		for (uint32_t i = 0; i < pluginCount; i++)
 		{
-			if ((i % 100) == 0)
-			{
-			}
 			if (!vst3GetPluginInfo(i, &info))
 				continue;
 
@@ -3030,6 +3036,15 @@ static void rebuildVST3EffectFilter(void)
 		{
 			vst3FxFilter = newFilter;
 			vst3FxFilterCap = effectCount;
+		}
+		else
+		{
+			// the live buffer is smaller than effectCount: drop it, otherwise the
+			// fill loop below would overflow it; helpers fall back to the
+			// unfiltered list while the pointer is NULL
+			free(vst3FxFilter);
+			vst3FxFilter = NULL;
+			vst3FxFilterCap = 0;
 		}
 	}
 
@@ -3403,6 +3418,10 @@ void configScanVST3Plugins(void)
 	vst3ScanCompletionDrawn = false;
 	vst3ProgressLastDrawTick = 0;
 	vst3ResetScanProgress();
+
+	// the scan rebuilds the plug-in list: drop every cached row->index mapping
+	vst3PluginFilterSrcCount = 0xFFFFFFFF;
+	vstPluginFiltersInvalidate();
 	SDL_AtomicSet(&vst3ScanState, 1);
 
 	if (ui.configScreenShown && editor.currConfigScreen == CONFIG_SCREEN_VST3)

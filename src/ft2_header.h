@@ -14,9 +14,10 @@
 #endif
 #include "ft2_replayer.h"
 
-#ifdef _WIN32
+// included unconditionally: the vst3*() API is declared for every platform
+// (non-Windows builds link the no-op stub), and several .c files call it
+// without including this header directly
 #include "ft2_vst3.h"
-#endif
 
 #define PROG_VER_STR "2.30"
 

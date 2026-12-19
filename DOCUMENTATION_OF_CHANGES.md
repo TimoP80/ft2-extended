@@ -1,12 +1,20 @@
 # Documentation of Changes vs. Upstream FT2-Clone 2.28
 
-**Baseline:** upstream `ft2-clone-2.28` (as shipped in `ft2-clone-2.28.zip`).
-**This tree:** `ft2-clone-2.28/` in this workspace (Windows-focused fork).
-**Method:** `diff -u` of every file against a fresh unzip of `ft2-clone-2.28.zip`
-(`E:/FT2WIN64/ft2-clone-2.28.zip`). Build-output directories (`build/`, `obj/`,
-`third_party/vst3sdk/build`, `*.obj`, `*.tlog`, built `release/win32|win64/*.exe`)
-were excluded. Timestamps were also used as a cross-check: unmodified upstream
-files still carry `2026-10-29 19:44`, modified/added files carry `2026-11-05` … `2026-11-18`.
+**Baseline:** upstream `ft2-clone-2.28` (the `ft2-clone-2.28.zip` release from
+16-bits.org).
+**This tree:** the Windows-focused fork in this repository.
+**Method:** `diff -u` of every file against a fresh unzip of that release
+zip (downloaded from `https://16-bits.org/ft2.php`). Build-output directories
+(`build/`, `obj/`, `third_party/vst3sdk/build`, `*.obj`, `*.tlog`, built
+`release/win32|win64/*.exe`) were excluded. Timestamps were also used as a
+cross-check: unmodified upstream files still carry `2026-10-29 19:44`,
+modified/added files carry `2026-11-05` … `2026-11-18`.
+
+> **Version-drift note:** this document was produced from a **2.28 baseline**,
+> while the tree now reports `PROG_VER_STR "2.30"` (README: "merged up to
+> v2.30"). Anything that changed upstream between 2.28 and 2.30 is *not*
+> described here. Re-run the diff against a fresh 2.30 zip before trusting
+> this file as a complete change list.
 
 > Scope note: upstream README behavior (“XM player ported from original FT2”,
 > improvements list, etc.) is unchanged. All changes below are additive to that
@@ -37,35 +45,48 @@ Files changed (35): `CMakeLists.txt`, `make-windows.bat` (new), `vs2026_project/
 `modloaders/ft2_load_{xm,s3m}.c`, `smploaders/ft2_load_{wav,aiff,flac,mp3,ogg}.c`.
 
 Files added (8): `src/ft2_vst3.{cpp,h}` (~3500/185 lines), `src/ft2_vst2.{cpp,h}`
-(~1050/425 lines), `src/ft2_plugin_instance.h` (80 lines), `src/ft2_vst3_stub.{c,cpp}`,
+(~1050/425 lines), `src/ft2_plugin_instance.h` (80 lines), `src/ft2_vst3_stub.c`,
 `src/ft2_vst_search.h` (shared plug-in list search state/helpers, ~30 lines),
-`third_party/vst3sdk/` (full SDK), `make-windows.bat`, `release/win32/tmp/`,
-`ft2_vst3_latest.zip` artifacts.
+`third_party/vst3sdk/` (full SDK), `make-windows.bat`,
+`release/win32/tmp/` artifacts.
+
+Post-review additions (section 10): `src/ft2_xmv.{h,c}`,
+`src/ft2_plugin_cache.{h,c}`, `tests/` (two SDL-free unit tests),
+`.github/workflows/ci.yml`. Removed: `src/ft2_vst3_stub.cpp` (orphan),
+`release/macos/**` bundle and three tracked `SDL2.dll` build outputs.
 
 ---
 
 ## 1. Build system and dependencies
 
-### 1.1 `CMakeLists.txt`
-```cmake
-if(WIN32)
-  list(APPEND ft2-clone_SRC ".../src/ft2_vst3.cpp")
-  list(APPEND ft2-clone_SRC ".../src/ft2_vst2.cpp")
-else()
-  list(APPEND ft2-clone_SRC ".../src/ft2_vst3_stub.c")
-endif()
-```
-Windows builds compile both plug-in hosts; non-Windows builds compile only the
-no-op `ft2_vst3_stub.c` so all `vst3*()` calls still link.
+### 1.1 `CMakeLists.txt` (rewritten)
+- `cmake_minimum_required(VERSION 3.16)` (was 3.7).
+- Options `FT2_BUILD_APP` / `FT2_BUILD_TESTS` (both default ON) so CI can build
+  the SDL-free unit tests alone with `-DFT2_BUILD_APP=OFF`.
+- Source list is a `file(GLOB ... CONFIGURE_DEPENDS)` over `src/` (plus
+  `rtmidi/*.cpp`), so new `.c` files are picked up automatically.
+- Windows: the glob's `ft2_vst3_stub.c` is filtered out and `ft2_vst3.cpp` /
+  `ft2_vst2.cpp` appended (the stub and the real host define the same
+  `vst3*()` symbols and must not coexist); vendored SDL2 from
+  `vs2026_project/ft2-clone/sdl` is used; GUI subsystem (`WIN32_EXECUTABLE`).
+- Non-Windows: SDL2 is found via `SDL2Config.cmake` imported targets, the
+  classic `FindSDL2` variables, or pkg-config — in that order.
+- `-O3 -ffast-math` are applied only to non-Debug builds (Debug keeps `-g`).
 
-### 1.2 `make-windows.bat` (new, ~6400 bytes)
-Standalone LLVM-MinGW build script (hard-coded `MINGW_PATH` to a WinGet
-LLVM-MinGW install). It compiles every `src/*.c`, `gfxdata`, `mixer`, `scopes`,
-`modloaders`, `smploaders`, plus `ft2_vst3.cpp` / `ft2_vst2.cpp` (`-fexceptions`,
+### 1.2 `make-windows.bat`
+Standalone LLVM-MinGW build script. Toolchain resolution is now ordered:
+`MINGW_PATH` environment variable → `x86_64-w64-mingw32-*` on `PATH` → the
+default WinGet LLVM-MinGW path kept in the script. Include/library paths point
+at the vendored SDL2 (`vs2026_project\ft2-clone\sdl\{include,lib64}`) instead of
+the old machine-specific `../../ft2-clone-1.09_fix/...` location. The banner
+version is parsed from `PROG_VER_STR` in `src/ft2_header.h` so it cannot drift.
+It compiles every `src/*.c` (including the new `ft2_xmv.c` and
+`ft2_plugin_cache.c`), `gfxdata`, `mixer`, `scopes`, `modloaders`, `smploaders`,
+plus `ft2_vst3.cpp` / `ft2_vst2.cpp` (`-fexceptions`,
 `-isystem third_party/vst3sdk`), `RtMidi.cpp` / `rtmidi_c.cpp`, `windres`
-resource, then links statically (`-static -lmingw32 -lSDL2 -mwindows ... -lwinmm
--limm32 ...`) to `release/win32/ft2-clone-win32.exe`. Note: include paths still
-point at `../../ft2-clone-1.09_fix/vs2019_project/.../sdl`, i.e. machine-specific.
+resource, then links statically (`-static -lmingw32 -lSDL2main -lSDL2 -mwindows
+... -lwinmm -limm32 ...`) to `release\win64\ft2-clone-win64.exe` — the output
+directory now matches the x86_64 toolchain (it used to say `win32`).
 
 ### 1.3 `vs2026_project/ft2-clone/ft2-clone.vcxproj{,.filters}`
 - `IncludePath` += `../../third_party/vst3sdk` (all 4 configs).
@@ -162,12 +183,18 @@ tracker, every extra pin gets a real scratch buffer (`sizeIoBuffers()`, `auxInpu
 outputs are ignored. Previously anything outside 0..2 pins was rejected with
 “Plug-in does not have a mono/stereo layout”.
 
-### 2.5 `src/ft2_vst3_stub.{c,cpp}` (new)
+### 2.5 `src/ft2_vst3_stub.c` (new; `ft2_vst3_stub.cpp` removed)
 No-op implementations of the whole `ft2_vst3.h` API for non-Windows builds
-(all return false/0; `WritePluginCache` returns true so config save is not an error;
-`WriteSongVstChunk` still writes a valid empty `FT2VSTXM` header with count=0).
-This includes the six per-instrument FX functions (count 0, add/remove/bypass/editor
-return false), so the instrument-editor FX panel simply renders as an empty chain.
+(all return false/0; `WritePluginCache` returns true so config save is not an
+error). Unlike the original stub, the `.xmv` passthrough functions are
+functional: `ReadSongVstChunk`/`WriteSongVstChunk` forward the chunk bytes
+through an in-memory buffer (guarded by an `SDL_SpinLock`), so a song saved on
+Windows and loaded on Linux keeps its plugin chunk intact, and
+`ApplySongVstChunk` returns false (nothing to apply) while discarding the
+pending chunk. This includes the six per-instrument FX functions (count 0,
+add/remove/bypass/editor return false), so the instrument-editor FX panel
+simply renders as an empty chain. The orphaned `ft2_vst3_stub.cpp` was
+deleted.
 
 ---
 
@@ -366,8 +393,10 @@ Supporting: `ft2_trim.c` (`reallocateSmpData` with `SAMPLE_LENGTH_SAMPLES`),
   exist but scan/assign/process are no-ops and `.xmv` chunks are empty-but-valid.
 - New runtime requirements on Windows: 64-bit VST3 bundles / VST2 DLLs, SSE (pre-existing
   check now runs after worker-arg check), SDL2, `third_party/vst3sdk` at build time.
-- `make-windows.bat` paths are machine-specific; `release/win32/SDL2.dll` was also
-  refreshed in this tree.
+- The bundled help file `src/helpdata/FT2.HLP` still describes the **pre-fork**
+  shortcut layout (e.g. `Ctrl+F11` as it behaved upstream); the fork reassigned
+  `Ctrl+F11`/`Ctrl+F12` (see section 5). Treat the help text as historical for
+  those keys; updating `FT2.HLP` is left to a follow-up.
 - Stereo editing is partial by design: cut/resize/overwrite/FX tools refuse stereo
   samples; playback/mixing/display/loading/saving/rendering and the “Loop tempo” stretch
   fully support them.
@@ -379,3 +408,37 @@ Supporting: `ft2_trim.c` (`reallocateSmpData` with `SAMPLE_LENGTH_SAMPLES`),
   pair is mixed; extra outputs are discarded.
 - Config files remain backward compatible (old sizes still load, cache optional) but new
   files are larger (config + up-to-64 MiB cache); other trackers ignore the `.xmv` tail.
+
+---
+
+## 10. Post-review fixes (2026-12-19)
+
+A code review of this fork produced 17 issues; all of them were fixed in this
+pass. Summary of what changed and where:
+
+| # | Issue | Fix |
+|---|---|---|
+| 1 | `ft2_header.h` only included `ft2_vst3.h` under `_WIN32`, so non-Windows builds call undeclared `vst3*()` (hard error on GCC 14+/Clang 15+) | include is now unconditional |
+| 2 | rescanning plugins rebuilt the `plugins` array, leaving `assignedInstrumentPlugins` / effect `pluginIndex` stale (worst case: `.xmv` save writes wrong refs) | scan paths keep a snapshot of the previous list and reindex assignments; consumers read via the new `vst3GetAssignedInstrumentInfo()`; the plugin-list filter is invalidated on rescan (`vstPluginFiltersInvalidate()`) |
+| 3 | CMake glob compiled `ft2_vst3_stub.c` on Windows (duplicate symbols vs `ft2_vst3.cpp`) and had no VST3 SDK include path | `CMakeLists.txt` rewritten (see 1.1) |
+| 4 | `make-windows.bat`: machine-specific `MINGW_PATH` and SDL paths, `release/win32` output for an x86_64 build, stale v2.28 banner, missing new sources | see 1.2 |
+| 5 | no tests | new `tests/test_xmv_chunk.c` (round-trip, truncation, bad magic/version, count cap) and `tests/test_plugin_cache.c` (v1/v2 records, size/count mismatches), built and run by ctest/CI |
+| 6 | no CI | new `.github/workflows/ci.yml`: SDL-free test job, `make-linux.sh` build, CMake Linux build, best-effort Windows x64 CMake build |
+| 7 | `rebuildVstPluginFilter`/`rebuildVST3PluginFilter` realloc failure left a live pointer marked valid with `pluginCount` entries written past the smaller buffer | on failure the table is dropped (`items=NULL`, `cap=0`) and the unfiltered fallback is used |
+| 8 | NaN/Inf from plug-ins passed through clamping (and the build uses `-ffast-math`, which folds `x==x`/`std::isfinite`) | samples are checked by **bit pattern** (`memcpy` to `uint32_t`, exponent mask `0x7F800000`) after `processor->process`, in the scope path, and on effect output; non-finite values are replaced with 0.0f |
+| 9 | `.xmv` chunk lost plugin state: writer only emitted live slots, stub wrote count=0, failed assignments were dropped on apply | writer emits live instances **and** carry-over entries for failed/out-of-range instruments; apply retries carry entries; the stub passes the chunk through (see 2.5) |
+| 10 | README pointed at `olavrv/ft2-clone` (nonexistent) | link fixed to `8bitbubsy/ft2-clone`; version drift 2.28 (this doc/bat) vs 2.30 (`PROG_VER_STR`, README) is flagged in the header note above |
+| 11 | `HOW-TO-COMPILE.txt` had no clone-submodule, CMake, or bat instructions | new "GETTING THE SOURCE" and "BUILDING WITH CMAKE" sections; Windows section now documents Options A/B/C |
+| 12 | build outputs committed: `release/macos/**` (82 files), `release/win32/SDL2.dll`, `release/win64/SDL2.dll`, `vs2026_project/x64/Debug/SDL2.dll` | untracked; `.gitignore` got explicit patterns plus negations that keep the vendored `vs2026_project/ft2-clone/sdl` libs, the project-adjacent `SDL2.dll`, and `src/helpdata/ft2hlp_to_h.exe` |
+| 13 | orphaned `src/ft2_vst3_stub.cpp` (never compiled) | deleted |
+| 14 | CMake 3.7 minimum, no `CONFIGURE_DEPENDS`, `-O3 -ffast-math` in Debug | CMake 3.16, `CONFIGURE_DEPENDS` glob, speed flags gated to non-Debug |
+| 15 | `vst3WriteSongVstChunk` holds `lockAudio()` during `captureState()` | documented with an explanatory comment (lock ordering: callback blocked while snapshotting) |
+| 16 | `make-macos.sh`: `rm $TARGET_UNIVERAL` typo, codesign used wrong-case `release/macOS/` path, `compile()` reported `rm`'s exit code instead of the compiler's | fixed (script is now also `bash -n` clean) |
+| 17 | `FT2.HLP` documents pre-fork `Ctrl+F11`; this doc had machine-local paths and a stale 2.28 baseline | help-file drift noted as a limitation in section 9; machine-local paths removed; baseline/drift note added to the header |
+
+Verification performed for this pass: both unit tests pass under gcc; the whole
+`src/` tree passes `gcc -fsyntax-only -Wall -Wextra` against real SDL2 headers;
+`src/ft2_vst3.cpp` passes `g++ -fsyntax-only -std=c++17 -Wall -Wextra` against
+the real VST3 SDK (`pluginterfaces`) headers; `tests/CMakeLists.txt` configures,
+builds, and runs via ctest. A full Windows link and the Linux/macOS app links
+are exercised by CI, not locally.

@@ -2,7 +2,7 @@
 Fasttracker 2 Clone Extended for Windows/macOS/Linux
 
 > **About this fork:** this is **Fasttracker 2 Clone Extended**, based on upstream
-> [olavrv/ft2-clone](https://github.com/olavrv/ft2-clone) (merged up to v2.30).
+> [8bitbubsy/ft2-clone](https://github.com/8bitbubsy/ft2-clone) (merged up to v2.30).
 > It adds VST instrument/effect hosting, true stereo samples, and a new `.xmv`
 > song format on top of the accurate FT2 clone. See
 > [DOCUMENTATION_OF_CHANGES.md](DOCUMENTATION_OF_CHANGES.md) for the full change list.

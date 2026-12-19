@@ -4,6 +4,45 @@
 Compiled Windows/macOS binaries are always available at 16-bits.org/ft2.php
 
 
+== GETTING THE SOURCE (all platforms) ==
+ 1. Clone the repository WITH submodules (the VST3 SDK lives in
+    third_party/vst3sdk and is required by the Windows builds):
+
+    git clone --recurse-submodules https://github.com/TimoP80/ft2-extended.git
+    cd ft2-extended
+
+    If you already cloned without submodules, fetch them with:
+
+    git submodule update --init --recursive
+
+
+== BUILDING WITH CMAKE (all platforms) ==
+ CMake >= 3.16 can build the project everywhere. From the repository root:
+
+    cmake -S . -B build
+    cmake --build build
+
+    The executable is written to release/other/ (or release\other\ on Windows).
+
+ Options:
+    -DFT2_BUILD_APP=OFF     only build the unit tests (no SDL2 needed)
+    -DFT2_BUILD_TESTS=OFF   only build the tracker application
+    -DCMAKE_BUILD_TYPE=Debug        (single-config generators; Debug builds
+                                     keep -g and skip -O3/-ffast-math)
+
+ Tests (SDL-free, also run by CI):
+    cmake -S . -B build -DFT2_BUILD_APP=OFF -DFT2_BUILD_TESTS=ON
+    cmake --build build
+    ctest --test-dir build --output-on-failure
+
+ Platform notes:
+  - Linux:   needs libsdl2-dev and libasound2-dev (Debian/Ubuntu package names)
+  - Windows: uses the vendored SDL2 in vs2026_project/ft2-clone/sdl and the
+             VST3 SDK submodule; configure with "cmake -S . -B build -A x64"
+             for the Visual Studio generator
+  - macOS:   needs the SDL2 framework in /Library/Frameworks (see below)
+
+
 == COMPILING ON LINUX ==
  1. Install the following packages:
     Ubuntu/Debian and similar: build-essential libsdl2-dev
@@ -24,6 +63,7 @@ Compiled Windows/macOS binaries are always available at 16-bits.org/ft2.php
                all... I have no idea why, it works really well on Windows/maCOS.
 
 == COMPILING ON WINDOWS 10 OR NEWER ==
+ Option A: Visual Studio
  1. Download Visual Studio 2026 (it's free)
  2. Start the installer and select the "Desktop development with C++" package
  3. Install and wait for it to finish...
@@ -31,6 +71,19 @@ Compiled Windows/macOS binaries are always available at 16-bits.org/ft2.php
  5. If you're missing the Windows 10 SDK, then you need to change the Windows
     SDK version used in the project settings for both debug and release x86/x64.
  6. Compile (make sure it's in Release mode. Also note x86/x64)
+
+ Option B: command-line build with LLVM-MinGW (no Visual Studio needed)
+ 1. Install LLVM-MinGW (e.g. via WinGet: MartinStorsjo.LLVM-MinGW.UCRT) or put
+    any x86_64-w64-mingw32 toolchain on your PATH
+ 2. Run:  make-windows.bat
+    The script picks up the toolchain in this order:
+      - the MINGW_PATH environment variable (directory with the tools), if set
+      - x86_64-w64-mingw32-* found on PATH
+      - the default LLVM-MinGW WinGet path compiled into the script
+    It links against the vendored SDL2 in vs2026_project\ft2-clone\sdl and
+    writes the result to release\win64\ft2-clone-win64.exe
+
+ Option C: CMake (see "BUILDING WITH CMAKE" above)
 
 
 == COMPILING ON MAC OS X 10.15 OR NEWER ==

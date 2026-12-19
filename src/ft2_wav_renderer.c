@@ -553,7 +553,7 @@ static int32_t renderWavIndividualTracksThread(void *ptr)
 
 				// only include the VST3 instrument this channel is currently driving
 				const uint8_t insNum = channel[j].instrNum;
-				vst3SetRenderSoloInstrument((insNum > 0 && vst3GetAssignedInstrument(insNum) >= 0) ? (int32_t)insNum : VST3_RENDER_NONE);
+				vst3SetRenderSoloInstrument((insNum > 0 && vst3GetAssignedInstrumentInfo(insNum, NULL)) ? (int32_t)insNum : VST3_RENDER_NONE);
 
 				mixReplayerTickToBuffer(tickSamples, ptr8, WDBitDepth);
 
