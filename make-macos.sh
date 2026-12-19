@@ -38,8 +38,9 @@ function compile() {
     rm $1 &> /dev/null
     clang++ -c $VERBOSE $CFLAGS -F -g0 -DNDEBUG -D__MACOSX_CORE__ src/rtmidi/RtMidi.cpp src/rtmidi/rtmidi_c.cpp
     clang $VERBOSE $CFLAGS -F /Library/Frameworks -g0 -DNDEBUG -DHAS_MIDI src/gfxdata/*.c src/mixer/*.c src/scopes/*.c src/modloaders/*.c src/smploaders/*.c src/*.c -ffast-math -Winit-self -Wno-deprecated -Wextra -Wunused -mno-ms-bitfields -Wno-missing-field-initializers $LDFLAGS -L /Library/Frameworks -framework SDL2 -framework CoreMidi -framework CoreAudio -framework Cocoa -liconv -lpthread -lm -lstdc++ *.o -o $1
+    local rc=$?
     rm *.o &> /dev/null
-    return $?
+    return $rc
 }
 
 echo Compiling x86_64 binary, please wait patiently...
@@ -68,13 +69,13 @@ fi
 # Reference: Building a Universal macOS Binary
 #   https://developer.apple.com/documentation/xcode/building_a_universal_macos_binary
 echo Building universal binary...
-rm $TARGET_UNIVERAL &> /dev/null
+rm -f "$TARGET_UNIVERSAL" &> /dev/null
 lipo -create -output $TARGET_UNIVERSAL $TARGET_X86_64 $TARGET_ARM64
 rm $TARGET_X86_64
 rm $TARGET_ARM64
 strip $TARGET_UNIVERSAL
 install_name_tool -change @rpath/SDL2.framework/Versions/A/SDL2 @executable_path/../Frameworks/SDL2.framework/Versions/A/SDL2 $TARGET_UNIVERSAL
-codesign -s - --entitlements ft2-clone.entitlements release/macOS/ft2-clone-macos.app
+codesign -s - --entitlements ft2-clone.entitlements "${APP_DIR%/}"
 echo Done. The executable can be found in \'${RELEASE_MACOS_DIR}\' if everything went well.
 
 #

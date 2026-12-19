@@ -443,7 +443,9 @@ static void vst3NoteOnChannel(channel_t *ch)
 	ch->vst3InstrNum = 0;
 	ch->vst3NoteNum = 0;
 
-	if (ch->instrNum == 0 || vst3GetAssignedInstrument(ch->instrNum) < 0)
+	// instance-backed check: keeps working while/after a re-scan can no longer
+	// list the assigned plug-in (the snapshot lives with the instance)
+	if (ch->instrNum == 0 || !vst3GetAssignedInstrumentInfo(ch->instrNum, NULL))
 		return;
 
 	const uint8_t note = (uint8_t)CLAMP((int32_t)ch->noteNum + 11, 0, 127);
@@ -3170,7 +3172,7 @@ void playTone(uint8_t chNum, uint8_t insNum, uint8_t note, int8_t vol, uint16_t 
 		** playback already falls back to the empty placeholder instrument for such
 		** slots. Do the same here so keyboard jamming reaches the plugin as well.
 		*/
-		if (insNum == 0 || vst3GetAssignedInstrument(insNum) < 0)
+		if (insNum == 0 || !vst3GetAssignedInstrumentInfo(insNum, NULL))
 			return;
 
 		ins = instr[0]; // empty placeholder instrument
@@ -3201,7 +3203,7 @@ void playTone(uint8_t chNum, uint8_t insNum, uint8_t note, int8_t vol, uint16_t 
 			** jamming (and other previews) must be allowed to reach the plugin
 			** even if the instrument slot has no samples loaded.
 			*/
-			if (vst3GetAssignedInstrument(insNum) < 0)
+			if (!vst3GetAssignedInstrumentInfo(insNum, NULL))
 				return;
 		}
 	}

@@ -107,6 +107,15 @@ static void rebuildVstPluginFilter(vstPluginFilter_t *cache, int32_t kind)
 			cache->items = newFilter;
 			cache->cap = pluginCount;
 		}
+		else
+		{
+			// the live buffer is smaller than pluginCount: drop it, otherwise the
+			// fill loop below would overflow it; helpers fall back to the
+			// unfiltered list while items == NULL
+			free(cache->items);
+			cache->items = NULL;
+			cache->cap = 0;
+		}
 	}
 
 	cache->count = 0;
@@ -133,6 +142,13 @@ static void rebuildVstPluginFilter(vstPluginFilter_t *cache, int32_t kind)
 }
 
 // visible filter row -> real plugin index, or -1 when out of range
+void vstPluginFiltersInvalidate(void)
+{
+	// 0xFFFFFFFF never matches a real plug-in count, forcing a rebuild
+	vstInstFilter.srcCount = 0xFFFFFFFF;
+	vstInstFxFilter.srcCount = 0xFFFFFFFF;
+}
+
 static int32_t vstPluginFilterIndex(vstPluginFilter_t *cache, int32_t kind, uint32_t row)
 {
 	rebuildVstPluginFilter(cache, kind);
@@ -2996,17 +3012,20 @@ void drawInstEditorExt(void)
 {
 	instr_t *ins = instr[editor.curInstr];
 	char pluginName[96];
-	const int32_t pluginIndex = vst3GetAssignedInstrument((uint8_t)editor.curInstr);
+	vst3PluginInfo_t vstInfo;
 
 	drawFramework(0,  92, 291, 17, FRAMEWORK_TYPE1);
 	drawFramework(0, 109, 291, 19, FRAMEWORK_TYPE1);
 	drawFramework(0, 128, 291, 45, FRAMEWORK_TYPE1);
 
 	textOutShadow(4,   96,  PAL_FORGRND, PAL_DSKTOP2, "VST instrument:");
-	if (pluginIndex < 0)
+	// read the assignment from the info snapshot: list indices go stale on a re-scan
+	if (!vst3GetAssignedInstrumentInfo((uint8_t)editor.curInstr, &vstInfo))
 		strcpy(pluginName, "Off");
-	else if (!vst3GetInstrumentPluginName((uint32_t)pluginIndex, pluginName, sizeof(pluginName)))
+	else if (vstInfo.name[0] == '\0')
 		strcpy(pluginName, "Unavailable");
+	else
+		snprintf(pluginName, sizeof(pluginName), "%s", vstInfo.name);
 	textOutClipX(104, 96, PAL_FORGRND, pluginName, 204);
 	drawFramework(207, 94, 43, 13, FRAMEWORK_TYPE1);
 	textOutShadow(211, 96, PAL_FORGRND, PAL_DSKTOP2, "Editor");
@@ -3102,13 +3121,15 @@ void hideInstEditorExt(void)
 // field tells the user which slots are driven by a VST3 instrument
 static void updateVST3InstrumentName(void)
 {
-	const int32_t pluginIndex = vst3GetAssignedInstrument((uint8_t)editor.curInstr);
-	if (pluginIndex < 0 || editor.curInstr == 0)
+	if (editor.curInstr == 0)
+		return;
+
+	vst3PluginInfo_t vstInfo;
+	if (!vst3GetAssignedInstrumentInfo((uint8_t)editor.curInstr, &vstInfo) || vstInfo.name[0] == '\0')
 		return;
 
 	char pluginName[96];
-	if (!vst3GetInstrumentPluginName((uint32_t)pluginIndex, pluginName, sizeof (pluginName)))
-		return;
+	snprintf(pluginName, sizeof (pluginName), "%s", vstInfo.name);
 
 	char *instrName = song.instrName[editor.curInstr];
 	if (strcmp(instrName, pluginName) == 0)
@@ -3182,7 +3203,7 @@ bool testVST3InstrumentEditorMouseDown(void)
 	if (!ui.instEditorExtShown || mouse.y < 94 || mouse.y > 110 || mouse.x < 207 || mouse.x > 250)
 		return false;
 
-	if (vst3GetAssignedInstrument((uint8_t)editor.curInstr) < 0)
+	if (!vst3GetAssignedInstrumentInfo((uint8_t)editor.curInstr, NULL))
 	{
 		okBox(0, "VST instrument", "Select an instrument plugin first, then click Editor.", NULL);
 		return true;

@@ -1,4 +1,6 @@
 #include "ft2_vst3.h"
+#include "ft2_xmv.h"
+#include "ft2_plugin_cache.h"
 
 #include <algorithm>
 #include <array>
@@ -85,6 +87,13 @@ namespace
 	std::array<std::atomic<int32_t>, MAX_VST3_INSTRUMENTS> assignedInstrumentPlugins;
 	struct AssignedPluginDefaults { AssignedPluginDefaults() { for (auto &slot : assignedInstrumentPlugins) slot.store(-1); } } assignedPluginDefaults;
 
+	// info snapshot of the plug-in assigned to each slot, stored together with
+	// the assignment (under the audio lock). A re-scan rebuilds the plug-in
+	// list and can invalidate list indices, so display and .xmv saving read
+	// this snapshot instead of re-resolving an index; it lives exactly as long
+	// as the instance does.
+	std::array<vst3PluginInfo_t, MAX_VST3_INSTRUMENTS> assignedInstrumentInfo;
+
 #ifdef _WIN32
 	using namespace Steinberg;
 	using namespace Steinberg::Vst;
@@ -95,6 +104,16 @@ namespace
 	// this sane avoids huge delay buffers and absurd tracking latency
 	constexpr int32_t MAX_PDC_LATENCY_SAMPLES = MAX_PLUGIN_LATENCY_SAMPLES;
 	struct PluginInstance;
+
+	// The build uses -ffast-math (-ffinite-math-only), which constant-folds
+	// std::isfinite and x==x to a fixed answer. Detect NaN/Inf by bit
+	// pattern instead: exponent bits all ones (0x7F800000) => non-finite.
+	inline bool isFiniteSample(float x)
+	{
+		uint32_t bits;
+		std::memcpy(&bits, &x, sizeof (bits));
+		return (bits & 0x7F800000u) != 0x7F800000u;
+	}
 
 	// note ids handed to the plug-ins. They are unique for the whole process, so an
 	// id that belongs to a plug-in instance which has since been replaced can never
@@ -1421,6 +1440,14 @@ namespace
 
 			for (uint32 i = 0; i < numSamples; ++i)
 			{
+				// a misbehaving plug-in must not inject NaN/Inf into the shared
+				// mix buffer (std::clamp passes NaN straight through); checked by
+				// bit pattern because -ffast-math folds std::isfinite
+				if (!isFiniteSample(outputL[i]))
+					outputL[i] = 0.0f;
+				if (!isFiniteSample(outputR[i]))
+					outputR[i] = 0.0f;
+
 				const float l = std::clamp(outputL[i], -8.0f, 8.0f);
 				const float r = std::clamp(outputChannelCount > 1 ? outputR[i] : outputL[i], -8.0f, 8.0f);
 
@@ -1473,6 +1500,17 @@ namespace
 			processor->process(data);
 			if (events != nullptr)
 				events->clear();
+
+			// never let a non-finite plug-in output reach the mix (NaN would
+			// poison every channel of the block it appears in); bit-pattern
+			// test, see isFiniteSample()
+			for (uint32 i = 0; i < numSamples; ++i)
+			{
+				if (!isFiniteSample(outputL[i]))
+					outputL[i] = 0.0f;
+				if (!isFiniteSample(outputR[i]))
+					outputR[i] = 0.0f;
+			}
 
 			if (outputChannelCount > 1)
 			{
@@ -1629,6 +1667,10 @@ namespace
 	std::mutex pendingSongMutex;
 	std::vector<PendingSongInstrument> pendingSongInstruments;
 	bool pendingSongChunkValid = false;
+	// references from the last .xmv load whose plug-in could not be created
+	// (missing DLL, non-instantiable class). They are written back verbatim on
+	// the next save so a re-save never silently drops plug-in references.
+	std::vector<PendingSongInstrument> carrySongInstruments;
 
 	// latency compensation state (see StereoDelayLine above)
 	StereoDelayLine dryDelay;
@@ -2258,15 +2300,80 @@ bool vst3AddSearchPath(const char *pathUTF8)
 	return true;
 }
 
+// returns the info behind a kind-filtered list index (the same index space the
+// instrument/effect name APIs use)
+static bool pluginInfoAtIndex(const std::vector<vst3PluginInfo_t> &list, int32_t kind, int32_t index, vst3PluginInfo_t &out)
+{
+	if (index < 0)
+		return false;
+
+	int32_t current = 0;
+	for (const auto &plugin : list)
+	{
+		if (plugin.kind != kind)
+			continue;
+		if (current++ == index)
+		{
+			out = plugin;
+			return true;
+		}
+	}
+	return false;
+}
+
+// resolves a plug-in by identity (class ID + module path) in a kind-filtered list
+static int32_t pluginIndexByIdentity(const std::vector<vst3PluginInfo_t> &list, int32_t kind, const vst3PluginInfo_t &key)
+{
+	int32_t current = 0;
+	for (const auto &plugin : list)
+	{
+		if (plugin.kind != kind)
+			continue;
+		if (std::strcmp(plugin.classID, key.classID) == 0 &&
+			std::strcmp(plugin.modulePath, key.modulePath) == 0)
+		{
+			return current;
+		}
+		current++;
+	}
+	return -1;
+}
+
+// A scan rebuilds the plug-in list, so every stored instrument-list index must
+// be re-resolved by plug-in identity (class ID + module path). Slots whose
+// plug-in vanished get -1; their live instance and info snapshot are kept, so
+// playback, the instrument name display and .xmv saving keep working through
+// vst3GetAssignedInstrumentInfo(). Must be called with scanMutex held.
+// (Master/instrument FX slots also store list indices, but those are only
+// informational output - their display names come from the live instance - so
+// they are intentionally left alone here.)
+static void reindexAssignedInstruments(const std::vector<vst3PluginInfo_t> &oldList)
+{
+	for (int32_t i = 1; i < MAX_VST3_INSTRUMENTS; ++i)
+	{
+		const int32_t oldIndex = assignedInstrumentPlugins[i].load(std::memory_order_relaxed);
+		if (oldIndex < 0)
+			continue;
+
+		vst3PluginInfo_t oldInfo{};
+		int32_t newIndex = -1;
+		if (pluginInfoAtIndex(oldList, VST3_PLUGIN_INSTRUMENT, oldIndex, oldInfo))
+			newIndex = pluginIndexByIdentity(plugins, VST3_PLUGIN_INSTRUMENT, oldInfo);
+
+		assignedInstrumentPlugins[i].store(newIndex, std::memory_order_relaxed);
+	}
+}
+
 bool vst3ScanDirectory(const char *pathUTF8)
 {
 	if (pathUTF8 == nullptr || pathUTF8[0] == '\0')
 		return false;
 
 	std::lock_guard<std::mutex> runLock(scanRunMutex);
+	std::vector<vst3PluginInfo_t> oldPlugins;
 	{
 		std::lock_guard<std::mutex> lock(scanMutex);
-		plugins.clear();
+		oldPlugins.swap(plugins); // keep the old list to re-resolve stored indices
 		lastError.clear();
 	}
 	setScanProgress(0, 0, "Preparing scan...");
@@ -2277,6 +2384,7 @@ bool vst3ScanDirectory(const char *pathUTF8)
 	{
 		std::lock_guard<std::mutex> lock(scanMutex);
 		lastError = "VST3 scan directory does not exist";
+		plugins.swap(oldPlugins); // a failed scan must not wipe the plug-in list
 		return false;
 	}
 
@@ -2290,9 +2398,10 @@ bool vst3ScanDirectory(const char *pathUTF8)
 	std::lock_guard<std::mutex> lock(scanMutex);
 	plugins.swap(scannedPlugins);
 	lastError.swap(scanError);
+	reindexAssignedInstruments(oldPlugins);
 	return true;
 #else
-	std::lock_guard<std::mutex> lock(scanMutex);		lastError = "Plugin scanning is currently implemented for Windows builds only";		return false;
+	std::lock_guard<std::mutex> lock(scanMutex);		lastError = "Plugin scanning is currently implemented for Windows builds only";		plugins.swap(oldPlugins);		return false;
 #endif
 }
 
@@ -2301,9 +2410,10 @@ extern "C" bool vst3Scan(void)
 {
 	std::lock_guard<std::mutex> runLock(scanRunMutex);
 	std::vector<std::string> searchPaths;
+	std::vector<vst3PluginInfo_t> oldPlugins;
 	{
 		std::lock_guard<std::mutex> lock(scanMutex);
-		plugins.clear();
+		oldPlugins.swap(plugins); // keep the old list to re-resolve stored indices
 		lastError.clear();
 		searchPaths = extraPaths;
 	}
@@ -2365,11 +2475,12 @@ extern "C" bool vst3Scan(void)
 		std::lock_guard<std::mutex> lock(scanMutex);
 		plugins.swap(scannedPlugins);
 		lastError.swap(scanError);
+		reindexAssignedInstruments(oldPlugins);
 	}
 
 	return true;
 #else
-	std::lock_guard<std::mutex> lock(scanMutex);		lastError = "Plugin scanning is currently implemented for Windows builds only";		return false;
+	std::lock_guard<std::mutex> lock(scanMutex);		lastError = "Plugin scanning is currently implemented for Windows builds only";		plugins.swap(oldPlugins);		return false;
 #endif
 }
 
@@ -2525,6 +2636,21 @@ int32_t vst3GetAssignedInstrument(uint8_t instrument)
 	return assignedInstrumentPlugins[instrument].load(std::memory_order_relaxed);
 }
 
+bool vst3GetAssignedInstrumentInfo(uint8_t instrument, vst3PluginInfo_t *info)
+{
+#ifdef _WIN32
+	if (instrument >= MAX_VST3_INSTRUMENTS || instrumentInstances[instrument] == nullptr)
+		return false;
+
+	if (info != nullptr)
+		*info = assignedInstrumentInfo[instrument];
+	return true;
+#else
+	(void)instrument; (void)info;
+	return false;
+#endif
+}
+
 bool vst3AssignInstrument(uint8_t instrument, int32_t pluginIndex)
 {
 	if (instrument == 0 || instrument >= MAX_VST3_INSTRUMENTS) return false;
@@ -2534,9 +2660,9 @@ bool vst3AssignInstrument(uint8_t instrument, int32_t pluginIndex)
 	// Load the new plug-in before touching the audio lock: creating a plug-in can
 	// take a while, and it must not run while the audio callback is blocked.
 	std::unique_ptr<PluginHostInstance> newInstance;
+	vst3PluginInfo_t info{}; // zeroed = unassigning; kept as the slot's snapshot
 	if (pluginIndex >= 0)
 	{
-		vst3PluginInfo_t info{};
 		bool found = false;
 		{
 			std::lock_guard<std::mutex> lock(scanMutex);
@@ -2567,6 +2693,8 @@ bool vst3AssignInstrument(uint8_t instrument, int32_t pluginIndex)
 	instrumentInstances[instrument] = std::move(newInstance);
 	assignedInstrumentPlugins[instrument].store(
 		(instrumentInstances[instrument] != nullptr) ? pluginIndex : -1, std::memory_order_relaxed);
+	assignedInstrumentInfo[instrument] =
+		(instrumentInstances[instrument] != nullptr) ? info : vst3PluginInfo_t{};
 	scopeBufferPositions[instrument].store(0, std::memory_order_relaxed); // drop stale scope data
 	updateLatencyCompensation();
 	unlockAudio();
@@ -2628,49 +2756,66 @@ static int32_t findOrAddInstrumentPlugin(const vst3PluginInfo_t &info)
 
 // Writes the custom FT2 VST3 chunk (.xmv). The file is a complete, standard XM
 // module followed by this chunk, so other trackers can still read the song.
+// builds an on-disk .xmv record from plug-in info
+static void songRefFromInfo(uint8_t instrument, const vst3PluginInfo_t &info, vst3SongRef_t &ref)
+{
+	memset(&ref, 0, sizeof(ref));
+	ref.instrument = instrument;
+	ref.reserved[0] = static_cast<uint8_t>((info.format == VST3_PLUGIN_FORMAT_VST2) ?
+		VST3_PLUGIN_FORMAT_VST2 : VST3_PLUGIN_FORMAT_VST3);
+	copyText(ref.name, sizeof(ref.name), info.name);
+	copyText(ref.vendor, sizeof(ref.vendor), info.vendor);
+	copyText(ref.classID, sizeof(ref.classID), info.classID);
+	copyText(ref.modulePath, sizeof(ref.modulePath), info.modulePath);
+}
+
+// builds plug-in info from an on-disk .xmv record
+static vst3PluginInfo_t infoFromSongRef(const vst3SongRef_t &ref)
+{
+	vst3PluginInfo_t info{};
+	info.kind = VST3_PLUGIN_INSTRUMENT;
+	info.format = (ref.reserved[0] == VST3_PLUGIN_FORMAT_VST2) ?
+		VST3_PLUGIN_FORMAT_VST2 : VST3_PLUGIN_FORMAT_VST3;
+	copyText(info.name, sizeof(info.name), ref.name);
+	copyText(info.vendor, sizeof(info.vendor), ref.vendor);
+	copyText(info.classID, sizeof(info.classID), ref.classID);
+	copyText(info.modulePath, sizeof(info.modulePath), ref.modulePath);
+	return info;
+}
+
 bool vst3WriteSongVstChunk(FILE *file)
 {
 	if (file == nullptr)
 		return false;
 
-	const uint8_t magic[8] = { 'F', 'T', '2', 'V', 'S', 'T', 'X', 'M' };
-	const uint32_t version = VST3_XM_CHUNK_VERSION;
-	uint32_t count = 0;
-
 #ifdef _WIN32
-	for (int32_t i = 1; i < MAX_VST3_INSTRUMENTS; ++i)
-	{
-		if (instrumentInstances[i] != nullptr)
-			count++;
-	}
-#endif
+	// build the record list first so the header carries the exact count:
+	// every live instance (from its re-scan-proof info snapshot) followed by
+	// carry-over references from the last .xmv load that could not be created
+	std::vector<vst3SongRef_t> refs;
+	std::vector<std::vector<uint8_t>> states;
+	bool slotHasInstance[MAX_VST3_INSTRUMENTS] = {};
 
-	if (fwrite(magic, sizeof(magic), 1, file) != 1 ||
-		fwrite(&version, sizeof(version), 1, file) != 1 ||
-		fwrite(&count, sizeof(count), 1, file) != 1)
-	{
-		return false;
-	}
-
-#ifdef _WIN32
 	for (int32_t i = 1; i < MAX_VST3_INSTRUMENTS; ++i)
 	{
 		PluginHostInstance *instance = instrumentInstances[i].get();
 		if (instance == nullptr)
 			continue;
 
-		vst3PluginInfo_t info{};
-		getInstrumentPluginInfoByIndex(assignedInstrumentPlugins[i].load(std::memory_order_relaxed), info);
+		slotHasInstance[i] = true;
+
+		// the snapshot is stored with the assignment and does not depend on
+		// the current plug-in list (a re-scan must not corrupt saved songs)
+		vst3PluginInfo_t info = assignedInstrumentInfo[i];
+		if (info.classID[0] == '\0') // fallback for a slot assigned without a snapshot
+			getInstrumentPluginInfoByIndex(assignedInstrumentPlugins[i].load(std::memory_order_relaxed), info);
 
 		vst3SongRef_t ref{};
-		ref.instrument = static_cast<uint8_t>(i);
-		ref.reserved[0] = static_cast<uint8_t>((info.format == VST3_PLUGIN_FORMAT_VST2) ?
-			VST3_PLUGIN_FORMAT_VST2 : VST3_PLUGIN_FORMAT_VST3);
-		copyText(ref.name, sizeof(ref.name), info.name);
-		copyText(ref.vendor, sizeof(ref.vendor), info.vendor);
-		copyText(ref.classID, sizeof(ref.classID), info.classID);
-		copyText(ref.modulePath, sizeof(ref.modulePath), info.modulePath);
+		songRefFromInfo(static_cast<uint8_t>(i), info, ref);
 
+		// capturing state can be slow for heavy plug-ins, so the audio lock is
+		// held only around the capture itself (this may drop a few audio
+		// callbacks on large presets - unavoidable for a synchronous save)
 		std::vector<uint8_t> state;
 		lockAudio();
 		try
@@ -2687,101 +2832,94 @@ bool vst3WriteSongVstChunk(FILE *file)
 			state.clear();
 		ref.stateSize = static_cast<uint32_t>(state.size());
 
-		if (fwrite(&ref, sizeof(ref), 1, file) != 1)
-			return false;
-		if (!state.empty() && fwrite(state.data(), 1, state.size(), file) != state.size())
+		refs.push_back(ref);
+		states.push_back(std::move(state));
+	}
+
+	{
+		std::lock_guard<std::mutex> lock(pendingSongMutex);
+		for (const auto &entry : carrySongInstruments)
+		{
+			if (entry.instrument == 0 || entry.instrument >= MAX_VST3_INSTRUMENTS ||
+				slotHasInstance[entry.instrument])
+			{
+				continue; // junk record, or a live instance wins over the stale ref
+			}
+
+			vst3SongRef_t ref{};
+			songRefFromInfo(entry.instrument, entry.info, ref);
+			ref.stateSize = static_cast<uint32_t>(entry.state.size());
+			refs.push_back(ref);
+			states.push_back(entry.state);
+		}
+	}
+
+	if (!ft2xmvWriteHeader(file, static_cast<uint32_t>(refs.size())))
+		return false;
+
+	for (size_t i = 0; i < refs.size(); ++i)
+	{
+		const uint8_t *state = states[i].empty() ? nullptr : states[i].data();
+		if (!ft2xmvWriteEntry(file, &refs[i], state))
 			return false;
 	}
-#endif
 
 	return true;
+#else
+	return ft2xmvWriteHeader(file, 0); // no hosting in this build: keep the chunk well-formed
+#endif
 }
 
 // Reads the custom chunk that follows the XM data. Returns false if the file has
 // no chunk (a plain .xm) or the chunk is malformed; the module itself is still
 // valid in that case. Only parsing happens here: this runs on the module loading
 // thread, and plug-in instances must not be created or destroyed there.
+// Reads the custom chunk that follows the XM data. Returns false if the file has
+// no chunk (a plain .xm) or the chunk is malformed; the module itself is still
+// valid in that case. Only parsing happens here: this runs on the module loading
+// thread, and plug-in instances must not be created or destroyed there.
 bool vst3ReadSongVstChunk(FILE *file, uint32_t byteCount)
 {
-	constexpr uint32_t HEADER_SIZE = 8 + 4 + 4;
-	constexpr uint32_t MAX_STATE_SIZE = 64u * 1024u * 1024u;
-
-	if (file == nullptr || byteCount < HEADER_SIZE)
-		return false;
-
-	uint8_t magic[8];
-	uint32_t version = 0, count = 0;
-	if (fread(magic, sizeof(magic), 1, file) != 1 ||
-		fread(&version, sizeof(version), 1, file) != 1 ||
-		fread(&count, sizeof(count), 1, file) != 1)
-	{
-		return false;
-	}
-
-	if (memcmp(magic, "FT2VSTXM", sizeof(magic)) != 0 ||
-		version != VST3_XM_CHUNK_VERSION || count > MAX_VST3_INSTRUMENTS)
-	{
-		return false;
-	}
-
-	uint32_t remaining = byteCount - HEADER_SIZE;
-
 #ifdef _WIN32
-	std::vector<PendingSongInstrument> pending;
-#endif
+	ft2xmvEntry_t *entries = nullptr;
+	uint32_t count = 0;
+	if (!ft2xmvParseChunk(file, byteCount, &entries, &count))
+		return false;
 
+	std::vector<PendingSongInstrument> pending;
 	for (uint32_t i = 0; i < count; ++i)
 	{
-		vst3SongRef_t ref{};
-		if (remaining < sizeof(ref) || fread(&ref, sizeof(ref), 1, file) != 1)
-			return false;
-		remaining -= sizeof(ref);
+		const vst3SongRef_t &ref = entries[i].ref;
+		if (ref.instrument == 0 || ref.instrument >= MAX_VST3_INSTRUMENTS)
+			continue; // junk record: consumed by the parser, never applied
 
-		ref.name[sizeof(ref.name) - 1] = '\0';
-		ref.vendor[sizeof(ref.vendor) - 1] = '\0';
-		ref.classID[sizeof(ref.classID) - 1] = '\0';
-		ref.modulePath[sizeof(ref.modulePath) - 1] = '\0';
-
-		if (ref.stateSize > remaining || ref.stateSize > MAX_STATE_SIZE)
-			return false;
-
-		std::vector<uint8_t> state;
-		if (ref.stateSize > 0)
-		{
-			state.resize(ref.stateSize);
-			if (fread(state.data(), 1, state.size(), file) != state.size())
-				return false;
-			remaining -= ref.stateSize;
-		}
-
-#ifdef _WIN32
-		if (ref.instrument > 0 && ref.instrument < MAX_VST3_INSTRUMENTS)
-		{
-			PendingSongInstrument entry{};
-			entry.instrument = ref.instrument;
-			copyText(entry.info.name, sizeof(entry.info.name), ref.name);
-			copyText(entry.info.vendor, sizeof(entry.info.vendor), ref.vendor);
-			copyText(entry.info.classID, sizeof(entry.info.classID), ref.classID);
-			copyText(entry.info.modulePath, sizeof(entry.info.modulePath), ref.modulePath);
-			entry.info.kind = VST3_PLUGIN_INSTRUMENT;
-			entry.info.format = (ref.reserved[0] == VST3_PLUGIN_FORMAT_VST2) ?
-				VST3_PLUGIN_FORMAT_VST2 : VST3_PLUGIN_FORMAT_VST3;
-			entry.state = std::move(state);
-			pending.push_back(std::move(entry));
-		}
-#endif
+		PendingSongInstrument entry;
+		entry.instrument = ref.instrument;
+		entry.info = infoFromSongRef(ref);
+		if (entries[i].state != nullptr && ref.stateSize > 0)
+			entry.state.assign(entries[i].state, entries[i].state + ref.stateSize);
+		pending.push_back(std::move(entry));
 	}
+	ft2xmvFreeEntries(entries, count);
 
-#ifdef _WIN32
 	{
 		std::lock_guard<std::mutex> lock(pendingSongMutex);
 		pendingSongInstruments = std::move(pending);
 		pendingSongChunkValid = true;
 	}
-#endif
 	return true;
+#else
+	(void)file; (void)byteCount;
+	return false;
+#endif
 }
 
+// Creates/restores the plug-in instances of a loaded .xmv file. Must run on the
+// main thread, after the module was set up: plug-in instances may only be
+// created or destroyed on the thread that owns their editor windows, and never
+// while the audio callback is blocked by the audio lock. Doing this from the
+// module loading thread made the second .xmv load (the first one that has to
+// destroy the previous song's plug-ins) crash inside the plug-ins.
 // Creates/restores the plug-in instances of a loaded .xmv file. Must run on the
 // main thread, after the module was set up: plug-in instances may only be
 // created or destroyed on the thread that owns their editor windows, and never
@@ -2794,6 +2932,8 @@ bool vst3ApplySongVstChunk(void)
 	std::vector<PendingSongInstrument> pending;
 	{
 		std::lock_guard<std::mutex> lock(pendingSongMutex);
+		// a newly loaded song replaces the previous song's unresolved references
+		carrySongInstruments.clear();
 		if (!pendingSongChunkValid)
 			return false;
 
@@ -2815,17 +2955,26 @@ bool vst3ApplySongVstChunk(void)
 		oldInstances.swap(instrumentInstances);
 		for (auto &slot : assignedInstrumentPlugins)
 			slot.store(-1, std::memory_order_relaxed);
+		for (auto &slot : assignedInstrumentInfo)
+			slot = vst3PluginInfo_t{};
 		for (auto &pos : scopeBufferPositions)
 			pos.store(0, std::memory_order_relaxed);
 		updateLatencyCompensation();
 		unlockAudio();
 	}
 
-	for (const auto &entry : pending)
+	for (auto &entry : pending)
 	{
 		const int32_t pluginIndex = findOrAddInstrumentPlugin(entry.info);
 		if (pluginIndex < 0 || !vst3AssignInstrument(entry.instrument, pluginIndex))
+		{
+			// keep the reference so the next save does not silently drop it
+			// (the plug-in may simply be missing on this machine)
+			std::lock_guard<std::mutex> lock(pendingSongMutex);
+			carrySongInstruments.push_back(std::move(entry));
 			continue;
+		}
+
 		if (entry.state.empty())
 			continue;
 

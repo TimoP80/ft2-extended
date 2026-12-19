@@ -22,6 +22,10 @@ void vstSearchClear(void);
 // always true when there is no query
 bool vstSearchMatch(const char *name, const char *vendor);
 
+// Called after a plug-in re-scan: every list's row->index cache holds indices
+// into the old plug-in list and must be rebuilt on the next draw.
+void vstPluginFiltersInvalidate(void);
+
 // The visible search field registers a redraw callback here. The textbox code
 // calls vstSearchNotifyChanged() after every edit, so the open list refilters
 // live while typing.

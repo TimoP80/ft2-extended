@@ -140,6 +140,13 @@ int32_t vst3GetAssignedInstrument(uint8_t instrument);
 bool vst3AssignInstrument(uint8_t instrument, int32_t pluginIndex);
 bool vst3OpenInstrumentEditor(uint8_t instrument);
 
+// Info snapshot of the plug-in assigned to a slot (valid as long as the slot
+// has a live instance, even when a re-scan no longer lists the plug-in).
+// Use this instead of index-based lookups whenever the answer must survive a
+// re-scan: display, .xmv saving and "is a VST assigned here?" tests.
+// `info` may be NULL. Returns false when no plug-in instance is assigned.
+bool vst3GetAssignedInstrumentInfo(uint8_t instrument, vst3PluginInfo_t *info);
+
 // Starts a note on the plug-in assigned to a tracker instrument slot. Every
 // note-on gets a unique id so that the matching note-off releases exactly this
 // note, even when other channels play the same pitch. Returns the id (-1 if the

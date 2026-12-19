@@ -1,5 +1,19 @@
 .DS_Store
 release/macos/ft2-clone-macos.app/Contents/MacOS/ft2-clone-macos
+
+# Build outputs must not be committed (matches *.exe/*.dll/*.lib above):
+# bundled runtime DLLs and the whole macOS app bundle (incl. SDL2.framework)
+release/macos/
+release/win32/SDL2.dll
+release/win64/SDL2.dll
+vs2026_project/x64/Debug/
+
+# ...except these intentionally vendored binaries:
+!vs2026_project/ft2-clone/SDL2.dll
+!vs2026_project/ft2-clone/sdl/lib/*.lib
+!vs2026_project/ft2-clone/sdl/lib64/*.lib
+!src/helpdata/ft2hlp_to_h.exe
+
 vs2026_project/.vs/*
 vs2026_project/enc_temp_folder/*
 vs2026_project/ft2-clone/Release/*

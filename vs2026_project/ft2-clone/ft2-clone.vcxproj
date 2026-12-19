@@ -325,6 +325,7 @@
     <ClCompile Include="..\..\src\ft2_palette.c" />
     <ClCompile Include="..\..\src\ft2_pattern_ed.c" />
     <ClCompile Include="..\..\src\ft2_pattern_draw.c" />
+    <ClCompile Include="..\..\src\ft2_plugin_cache.c" />
     <ClCompile Include="..\..\src\ft2_pushbuttons.c" />
     <ClCompile Include="..\..\src\ft2_radiobuttons.c" />
     <ClCompile Include="..\..\src\ft2_random.c" />
@@ -346,6 +347,7 @@
     <ClCompile Include="..\..\src\ft2_vst2.cpp" />
     <ClCompile Include="..\..\src\ft2_vst3.cpp" />
     <ClCompile Include="..\..\src\ft2_wav_renderer.c" />
+    <ClCompile Include="..\..\src\ft2_xmv.c" />
     <ClCompile Include="..\..\src\gfxdata\ft2_bmp_fonts.c" />
     <ClCompile Include="..\..\src\gfxdata\ft2_bmp_gui.c" />
     <ClCompile Include="..\..\src\gfxdata\ft2_bmp_logo.c" />
@@ -413,6 +415,7 @@
     <ClInclude Include="..\..\src\ft2_palette.h" />
     <ClInclude Include="..\..\src\ft2_pattern_ed.h" />
     <ClInclude Include="..\..\src\ft2_pattern_draw.h" />
+    <ClInclude Include="..\..\src\ft2_plugin_cache.h" />
     <ClInclude Include="..\..\src\ft2_plugin_instance.h" />
     <ClInclude Include="..\..\src\ft2_pushbuttons.h" />
     <ClInclude Include="..\..\src\ft2_radiobuttons.h" />
@@ -434,7 +437,9 @@
     <ClInclude Include="..\..\src\ft2_video.h" />
     <ClInclude Include="..\..\src\ft2_vst2.h" />
     <ClInclude Include="..\..\src\ft2_vst3.h" />
+    <ClInclude Include="..\..\src\ft2_vst_search.h" />
     <ClInclude Include="..\..\src\ft2_wav_renderer.h" />
+    <ClInclude Include="..\..\src\ft2_xmv.h" />
     <ClInclude Include="..\..\src\mixer\ft2_windowed_sinc.h" />
     <ClInclude Include="..\..\src\mixer\ft2_mix.h" />
     <ClInclude Include="..\..\src\mixer\ft2_mix_macros.h" />
