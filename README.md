@@ -20,21 +20,26 @@ Linux binaries can be found [here](https://repology.org/project/fasttracker2/ver
 If these don't work for you, you'll have to compile the code manually.
 
 # New in this fork (Extended changes)
-- **VST2/VST3 hosting (Windows):** per-instrument VST instruments plus a 4-slot master
-  effect chain, with plugin editors, crash-isolated background scanner, plugin cache
-  stored in `FT2.CFG`, and latency compensation. New `Config -> VST3` screen
-  (`Ctrl+F11`), instrument-editor assignment popup, live scopes for VST output.
-  Other platforms compile with a no-op stub so songs still load.
+- **VST2/VST3 hosting (Windows):** per-instrument VST instruments, a 4-slot
+  per-instrument insert FX chain, plus a 4-slot master effect chain, with plugin
+  editors, live search fields in every plug-in list, multi-output VST2 support,
+  crash-isolated background scanner, plugin cache stored in `FT2.CFG`, and latency
+  compensation. New `Config -> VST3` screen (`Ctrl+F11`), instrument-editor assignment
+  popup, live scopes for VST output. Other platforms compile with a no-op stub so songs
+  still load.
 - **True stereo samples:** `SAMPLE_STEREO` is honored end-to-end (interleaved storage,
   stereo mixer path with all interpolations, stereo waveform, stereo-aware loaders with
   a "Keep stereo" option) instead of being downmixed to mono.
 - **New `.xmv` song format:** a plain `.xm` with an appended `FT2VSTXM` chunk holding
   plugin references + state, so songs with VSTs save/load. Regular `.xm` files stay
   fully compatible.
-- **Sample-editor "Loop tempo" tool:** time-stretch a loop so one cycle lasts N song ticks.
+- **Sample-editor "Loop tempo" tool:** time-stretch a loop so one cycle lasts N song ticks
+  (works on mono and stereo samples).
 - **Build:** `CMakeLists.txt` (VST sources on Win32, stub elsewhere), `make-windows.bat`
   (LLVM-MinGW), VS2026 project updates, and the Steinberg VST3 SDK 3.8.1 as a
   `third_party/vst3sdk` submodule — clone with `git clone --recurse-submodules`.
+- **Documentation:** HTML screenshot tour in [docs/index.html](docs/index.html);
+  `python docs/capture.py` regenerates the screenshots with `--docs-shots`.
 - Full details: [DOCUMENTATION_OF_CHANGES.md](DOCUMENTATION_OF_CHANGES.md).
 
 # Improvements over original DOS version

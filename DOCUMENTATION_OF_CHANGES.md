@@ -11,7 +11,7 @@ cross-check: unmodified upstream files still carry `2026-10-29 19:44`,
 modified/added files carry `2026-11-05` … `2026-11-18`.
 
 > **Version-drift note:** this document was produced from a **2.28 baseline**,
-> while the tree now reports `PROG_VER_STR "2.30"` (README: "merged up to
+> while the tree now reports `PROG_VER_STR "2.31"` (README: "merged up to
 > v2.30"). Anything that changed upstream between 2.28 and 2.30 is *not*
 > described here. Re-run the diff against a fresh 2.30 zip before trusting
 > this file as a complete change list.
@@ -54,6 +54,10 @@ Post-review additions (section 10): `src/ft2_xmv.{h,c}`,
 `src/ft2_plugin_cache.{h,c}`, `tests/` (two SDL-free unit tests),
 `.github/workflows/ci.yml`. Removed: `src/ft2_vst3_stub.cpp` (orphan),
 `release/macos/**` bundle and three tracked `SDL2.dll` build outputs.
+
+Release v2.31 additions (section 11): `docs/` (HTML documentation site with
+`index.html`, `style.css`, `capture.py` and 19 screenshots in `docs/shots/`),
+`--docs-shots=<dir>` screenshot mode in `src/ft2_main.c`.
 
 ---
 
@@ -442,3 +446,32 @@ Verification performed for this pass: both unit tests pass under gcc; the whole
 the real VST3 SDK (`pluginterfaces`) headers; `tests/CMakeLists.txt` configures,
 builds, and runs via ctest. A full Windows link and the Linux/macOS app links
 are exercised by CI, not locally.
+
+---
+
+## 11. v2.31 release (2026-12-31)
+
+- **Version:** `PROG_VER_STR` is now `"2.31"` (window title, About screen and the
+  Windows version resource all use it). New release tag: `v2.31-extended`.
+- **Documentation site:** new `docs/` folder with `index.html`, `style.css` and
+  `shots/*.png` (19 screenshots): an HTML tour of every tracker screen (pattern and
+  extended pattern editor, transpose, advanced edit, instrument and extended
+  instrument editor, sample and extended sample editor, trim, WAV renderer, Disk
+  Op., the four Config screens, Help, About, Nibbles) plus a short text guide for
+  each screen. `docs/capture.py` regenerates all screenshots.
+- **Screenshot mode:** `src/ft2_main.c` accepts `--docs-shots=<dir>`. The program
+  skips the single-instance check, draws every screen through the normal drawing
+  code, saves each screen as a 24-bit BMP, skips config auto-save, and exits before
+  the main loop. `docs/capture.py` runs this switch and converts the BMP files to PNG.
+- **Changes since the first v2.30-extended release** (all detailed in sections 1-10):
+  4-slot per-instrument VST insert FX chains, live search fields in every plug-in
+  list, stereo support for the "Loop tempo" tool (and its deadlock fix), multi-output
+  VST2 plug-ins backed by scratch buffers, plugin cache and `.xmv` split modules
+  (`ft2_plugin_cache.{c,h}`, `ft2_xmv.{c,h}`), SDL-free unit tests, CI workflow and
+  the 17 code-review fixes.
+- **Windows link fix:** `src/ft2_xmv.h` now wraps its declarations in
+  `extern "C"`, so `src/ft2_vst3.cpp` links against the C functions in
+  `ft2_xmv.c` (the Windows x64 MinGW build failed with four undefined
+  `ft2xmv*` symbols before this fix).
+- **README:** updated feature list (per-instrument FX chains, live search, stereo
+  loop stretch, docs link).

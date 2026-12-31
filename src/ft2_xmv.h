@@ -20,6 +20,10 @@
 
 #include "ft2_vst3.h" // vst3SongRef_t + VST3_XM_CHUNK_* constants
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 typedef struct
 {
 	vst3SongRef_t ref;
@@ -38,3 +42,7 @@ void ft2xmvFreeEntries(ft2xmvEntry_t *entries, uint32_t count);
 /* Serializers: header first (with the final entry count), then each entry. */
 bool ft2xmvWriteHeader(FILE *file, uint32_t count);
 bool ft2xmvWriteEntry(FILE *file, const vst3SongRef_t *ref, const uint8_t *state);
+
+#ifdef __cplusplus
+}
+#endif

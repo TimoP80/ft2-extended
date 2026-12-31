@@ -6,8 +6,10 @@
 #include <stdio.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
 #include <time.h>
 #include <math.h> // modf()
+#include <sys/stat.h> // mkdir()
 #ifdef _WIN32
 #define WIN32_MEAN_AND_LEAN
 #include <windows.h>
@@ -40,9 +42,179 @@
 #include "ft2_smpfx.h"
 #include "ft2_vst3.h"
 #include "mixer/ft2_windowed_sinc.h"
+#include "ft2_inst_ed.h"
+#include "ft2_nibbles.h"
+#include "ft2_trim.h"
+#include "ft2_wav_renderer.h"
 
 static void initializeVars(void);
 static void cleanUpAndExit(void); // never call this inside the main loop
+static void takeDocsScreenshots(void);
+
+// documentation screenshot mode (--docs-shots=<dir>)
+static bool docsShotsMode;
+static const char *docsShotsDir;
+
+static void docsPutU16(uint8_t *p, uint16_t v)
+{
+	p[0] = (uint8_t)v;
+	p[1] = (uint8_t)(v >> 8);
+}
+
+static void docsPutU32(uint8_t *p, uint32_t v)
+{
+	p[0] = (uint8_t)v;
+	p[1] = (uint8_t)(v >> 8);
+	p[2] = (uint8_t)(v >> 16);
+	p[3] = (uint8_t)(v >> 24);
+}
+
+static bool docsSaveBMP(const char *name)
+{
+	const int32_t w = SCREEN_W;
+	const int32_t h = SCREEN_H;
+	const int32_t rowSize = (w * 3 + 3) & ~3;
+
+	char path[PATH_MAX + 64];
+	snprintf(path, sizeof path, "%s/%s.bmp", docsShotsDir, name);
+
+	FILE *f = fopen(path, "wb");
+	if (f == NULL)
+	{
+		fprintf(stderr, "docs: couldn't create %s\n", path);
+		return false;
+	}
+
+	uint8_t hdr[54];
+	memset(hdr, 0, sizeof hdr);
+	hdr[0] = 'B';
+	hdr[1] = 'M';
+	docsPutU32(&hdr[2], 54 + (uint32_t)(rowSize * h));
+	docsPutU32(&hdr[10], 54);
+	docsPutU32(&hdr[14], 40);
+	docsPutU32(&hdr[18], (uint32_t)w);
+	docsPutU32(&hdr[22], (uint32_t)h);
+	docsPutU16(&hdr[26], 1);
+	docsPutU16(&hdr[28], 24);
+	docsPutU32(&hdr[34], (uint32_t)(rowSize * h));
+	docsPutU32(&hdr[38], 2835);
+	docsPutU32(&hdr[42], 2835);
+	fwrite(hdr, 1, sizeof hdr, f);
+
+	uint8_t *row = (uint8_t *)malloc(rowSize);
+	if (row == NULL)
+	{
+		fclose(f);
+		return false;
+	}
+
+	for (int32_t y = h - 1; y >= 0; y--)
+	{
+		const uint32_t *src = &video.frameBuffer[y * SCREEN_W];
+		uint8_t *dst = row;
+
+		for (int32_t x = 0; x < w; x++)
+		{
+			const uint32_t px = src[x];
+			dst[0] = (uint8_t)px;
+			dst[1] = (uint8_t)(px >> 8);
+			dst[2] = (uint8_t)(px >> 16);
+			dst += 3;
+		}
+
+		fwrite(row, 1, rowSize, f);
+	}
+
+	free(row);
+	fclose(f);
+	printf("docs: wrote %s\n", path);
+	return true;
+}
+
+static void docsShot(const char *name)
+{
+	handleRedrawing();
+	docsSaveBMP(name);
+}
+
+static void docsShowMainScreen(void)
+{
+	if (ui.extendedPatternEditor)
+		exitPatternEditorExtended();
+
+	ui.aboutScreenShown = false;
+	ui.configScreenShown = false;
+	ui.helpScreenShown = false;
+	ui.nibblesShown = false;
+
+	showTopScreen(false);
+	showPatternEditor();
+}
+
+// every screen is drawn on top of a fresh main screen, so nothing is left over
+static void docsCapture(const char *name, void (*showFunc)(void))
+{
+	docsShowMainScreen();
+	if (showFunc != NULL)
+		showFunc();
+	docsShot(name);
+}
+
+static void takeDocsScreenshots(void)
+{
+	// make the output path absolute (Disk Op. and file dialogs change the CWD)
+	char absDir[PATH_MAX + 1];
+#ifdef _WIN32
+	if (GetFullPathNameA(docsShotsDir, PATH_MAX + 1, absDir, NULL) > 0)
+		docsShotsDir = absDir;
+#else
+	{
+		char *rp = realpath(docsShotsDir, absDir);
+		if (rp != NULL)
+			docsShotsDir = absDir;
+	}
+#endif
+
+#ifdef _WIN32
+	CreateDirectoryA(docsShotsDir, NULL);
+#else
+	mkdir(docsShotsDir, 0755);
+#endif
+
+	docsCapture("pattern-editor", NULL);
+	docsCapture("pattern-editor-extended", patternEditorExtended);
+	docsCapture("instrument-editor", showInstEditor);
+	docsCapture("instrument-editor-ext", showInstEditorExt);
+	docsCapture("sample-editor", showSampleEditor);
+	docsCapture("sample-editor-ext", showSampleEditorExt);
+	docsCapture("disk-op", showDiskOpScreen);
+	docsCapture("zap-trim", showTrimScreen);
+	docsCapture("wav-renderer", showWavRenderer);
+	docsCapture("advanced-edit", showAdvEdit);
+	docsCapture("transpose", showTranspose);
+
+	editor.currConfigScreen = CONFIG_SCREEN_AUDIO;
+	docsCapture("config-audio", showConfigScreen);
+
+	editor.currConfigScreen = CONFIG_SCREEN_LAYOUT;
+	docsCapture("config-layout", showConfigScreen);
+
+	editor.currConfigScreen = CONFIG_SCREEN_MISCELLANEOUS;
+	docsCapture("config-misc", showConfigScreen);
+
+	editor.currConfigScreen = CONFIG_SCREEN_VST3;
+	docsCapture("config-vst3", showConfigScreen);
+
+#ifdef HAS_MIDI
+	editor.currConfigScreen = CONFIG_SCREEN_MIDI_INPUT;
+	docsCapture("config-midi", showConfigScreen);
+#endif
+
+	docsCapture("help", showHelpScreen);
+	docsCapture("about", showAboutScreen);
+	docsCapture("nibbles", showNibblesScreen);
+}
+
 #ifdef __APPLE__
 static void osxSetDirToProgramDirFromArgs(char **argv);
 #endif
@@ -53,6 +225,15 @@ static void disableWasapi(void);
 
 int main(int argc, char *argv[])
 {
+	for (int32_t i = 1; i < argc; i++)
+	{
+		if (argv[i] != NULL && strncmp(argv[i], "--docs-shots=", 13) == 0)
+		{
+			docsShotsMode = true;
+			docsShotsDir = argv[i] + 13;
+		}
+	}
+
 #ifdef _WIN32
 	// Isolated VST3 scanner worker. This must be handled before SDL, config, window and
 	// single-instance setup so the worker doesn't touch the user's files or running instance.
@@ -182,7 +363,7 @@ int main(int argc, char *argv[])
 
 #ifdef _WIN32
 	// allow only one instance, and send arguments to it (what song to play)
-	if (handleSingleInstancing(argc, argv))
+	if (!docsShotsMode && handleSingleInstancing(argc, argv))
 	{
 		cleanUpAndExit();
 		return 0; // close current instance, the main instance got a message now
@@ -252,6 +433,12 @@ int main(int argc, char *argv[])
 	hpc_ResetCounters(&video.vblankHpc); // quirk: this is needed for potential okBox() calls in handleModuleLoadFromArg()
 	handleModuleLoadFromArg(argc, argv);
 
+	if (docsShotsMode)
+	{
+		takeDocsScreenshots();
+		editor.programRunning = false; // don't enter the main loop
+	}
+
 	editor.mainLoopOngoing = true;
 	hpc_ResetCounters(&video.vblankHpc); // this must be the last thing we do before entering the main loop
 
@@ -266,7 +453,7 @@ int main(int argc, char *argv[])
 		endFPSCounter();
 	}
 
-	if (config.cfg_AutoSave)
+	if (config.cfg_AutoSave && !docsShotsMode)
 		saveConfig(CONFIG_HIDE_ERRORS);
 
 	cleanUpAndExit();

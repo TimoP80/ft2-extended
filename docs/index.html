@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fasttracker 2 Clone Extended 2.31 – Documentation</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="top">
+  <div class="wrap">
+    <p class="brand">Fasttracker II clone</p>
+    <h1>Documentation</h1>
+    <p class="version">Version 2.31 · screens of every section of the program</p>
+  </div>
+</header>
+
+<div class="wrap layout">
+
+  <nav class="side" aria-label="Contents">
+    <p class="side-title">Sections</p>
+    <a href="#pattern-editor">Pattern editor</a>
+    <a href="#pattern-editor-extended">Extended pattern</a>
+    <a href="#transpose">Transpose</a>
+    <a href="#advanced-edit">Advanced edit</a>
+    <a href="#instrument-editor">Instrument editor</a>
+    <a href="#instrument-editor-ext">Extended instrument</a>
+    <a href="#sample-editor">Sample editor</a>
+    <a href="#sample-editor-ext">Extended sample</a>
+    <a href="#zap-trim">Zap / Trim</a>
+    <a href="#wav-renderer">WAV renderer</a>
+    <a href="#disk-op">Disk operations</a>
+    <a href="#config">Configuration</a>
+    <a href="#help">Help</a>
+    <a href="#about">About</a>
+    <a href="#nibbles">Nibbles</a>
+    <a href="#screenshots">Screenshots</a>
+  </nav>
+
+  <main>
+
+    <section id="pattern-editor">
+      <h2>Pattern editor</h2>
+      <p>This is the main screen. The song plays from here and you type the notes here.</p>
+      <figure>
+        <img src="shots/pattern-editor.png" width="632" height="400" alt="Pattern editor screen">
+        <figcaption>The main pattern editor screen.</figcaption>
+      </figure>
+      <ul>
+        <li><b>Top left:</b> the song position list (Songlen. and Repstart values), with the position editor buttons.</li>
+        <li><b>Top middle:</b> the song and pattern values. BPM, Spd. (speed), Add. (edit step), Ptn. (pattern number) and Ln. (pattern length).</li>
+        <li><b>Left menu:</b> opens About, Nibbles, Zap, Trim, Extend, Transps., I.E.Ext., S.E.Ext. and Adv. Edit. Add and Sub add or remove channels.</li>
+        <li><b>Right menu:</b> play and record controls, Disk op., Instr. Ed., Smp. Ed., Config and Help.</li>
+        <li><b>Middle:</b> the pattern grid. Each column is a channel. The cells hold note, instrument, volume and effect data.</li>
+        <li><b>Above the grid:</b> the oscilloscopes, one for each channel.</li>
+        <li><b>Right side:</b> the instrument list (01–08, 09–10 and more banks).</li>
+        <li><b>Bottom bar:</b> global volume, time, the current mode (Editing, Play ptn. and so on), and the sample editor controls.</li>
+      </ul>
+    </section>
+
+    <section id="pattern-editor-extended">
+      <h2>Extended pattern editor</h2>
+      <p>The Extend button makes the pattern grid full width. All channels stay on one screen.</p>
+      <figure>
+        <img src="shots/pattern-editor-extended.png" width="632" height="400" alt="Extended pattern editor screen">
+        <figcaption>The extended pattern editor.</figcaption>
+      </figure>
+      <p>Use Extend again, or the Exit button in the pattern area, to go back to the normal layout.</p>
+    </section>
+
+    <section id="transpose">
+      <h2>Transpose</h2>
+      <p>Transps. opens the transpose panel over the pattern editor. It moves notes up or down.</p>
+      <figure>
+        <img src="shots/transpose.png" width="632" height="400" alt="Transpose panel">
+        <figcaption>The transpose panel.</figcaption>
+      </figure>
+      <ul>
+        <li>Transpose the <b>current instrument</b> or <b>all instruments</b>.</li>
+        <li>Select the range: <b>Track</b>, <b>Pattern</b>, <b>Song</b> or <b>Block</b>.</li>
+        <li>Use <b>up</b>, <b>dn</b>, <b>12up</b> or <b>12dn</b>. The 12 steps move notes by one octave.</li>
+      </ul>
+    </section>
+
+    <section id="advanced-edit">
+      <h2>Advanced edit</h2>
+      <p>Adv. Edit opens the advanced edit panel. It changes many pattern cells at one time.</p>
+      <figure>
+        <img src="shots/advanced-edit.png" width="632" height="400" alt="Advanced edit panel">
+        <figcaption>The advanced edit panel.</figcaption>
+      </figure>
+      <p>Each row changes one data type: note, instrument, volume or effect. The buttons set the data for the next operation. The checkbox rows limit the action to the selected digit columns (C, P, T).</p>
+    </section>
+
+    <section id="instrument-editor">
+      <h2>Instrument editor</h2>
+      <p>Instr. Ed. shows the instrument settings. One instrument can hold up to 16 samples.</p>
+      <figure>
+        <img src="shots/instrument-editor.png" width="632" height="400" alt="Instrument editor screen">
+        <figcaption>The instrument editor with the sample list.</figcaption>
+      </figure>
+      <ul>
+        <li><b>Sample list:</b> selects the sample that the instrument plays.</li>
+        <li><b>Volume envelope</b> and <b>Panning envelope:</b> draw the envelope points in the grid. Set the sustain point and the envelope loop start and end.</li>
+        <li><b>Right side:</b> volume, panning, fine tune, fadeout, vibrato speed, depth and sweep.</li>
+        <li><b>Bottom:</b> the keyboard. Use it to test the sound.</li>
+      </ul>
+    </section>
+
+    <section id="instrument-editor-ext">
+      <h2>Extended instrument editor</h2>
+      <p>I.E.Ext. opens the instrument routing panel above the pattern editor.</p>
+      <figure>
+        <img src="shots/instrument-editor-ext.png" width="632" height="400" alt="Extended instrument editor panel">
+        <figcaption>Instrument routing: VST instrument, MIDI and bender settings.</figcaption>
+      </figure>
+      <ul>
+        <li><b>VST instrument:</b> shows the plug-in for this instrument. Editor opens its window, List selects another plug-in.</li>
+        <li><b>Instrument MIDI enable</b> and <b>Mute computer:</b> send notes to an external device.</li>
+        <li><b>MIDI transmit channel</b> and <b>MIDI program</b> select the external device settings.</li>
+        <li><b>Bender range</b> sets the pitch bend range in semitones.</li>
+      </ul>
+    </section>
+
+    <section id="sample-editor">
+      <h2>Sample editor</h2>
+      <p>Smp. Ed. shows the waveform of the current sample and its loop settings.</p>
+      <figure>
+        <img src="shots/sample-editor.png" width="632" height="400" alt="Sample editor screen">
+        <figcaption>The sample editor with an empty sample slot.</figcaption>
+      </figure>
+      <ul>
+        <li><b>Play:</b> play the sample, the wave or the selected range.</li>
+        <li><b>Range and display:</b> zoom out, show all, show range, clear range, all.</li>
+        <li><b>Loop:</b> No loop, Forward or Pingpong. Select 8-bit or 16-bit display.</li>
+        <li><b>Display, Length, Repeat, Replen.:</b> numeric values for the sample.</li>
+        <li><b>Edit tools:</b> cut, copy, paste, crop, volume, effects and save range.</li>
+      </ul>
+    </section>
+
+    <section id="sample-editor-ext">
+      <h2>Extended sample editor</h2>
+      <p>S.E.Ext. opens the sample range and copy tools above the pattern editor.</p>
+      <figure>
+        <img src="shots/sample-editor-ext.png" width="632" height="400" alt="Extended sample editor panel">
+        <figcaption>Range, copy, resample and backup tools.</figcaption>
+      </figure>
+      <p>Set the start and end of the range and its size. The panel resamples, copies, backs up and restores the sample data.</p>
+    </section>
+
+    <section id="zap-trim">
+      <h2>Zap / Trim</h2>
+      <p>Trim removes unused data from the module. The module becomes smaller.</p>
+      <figure>
+        <img src="shots/zap-trim.png" width="632" height="400" alt="Trim screen">
+        <figcaption>The Trim screen.</figcaption>
+      </figure>
+      <p>Enable the items to remove: unused patterns, instruments, samples and channels. The screen shows the xm size before and after the trim. Use it on a copy of the module when you are not sure.</p>
+    </section>
+
+    <section id="wav-renderer">
+      <h2>WAV renderer</h2>
+      <p>The WAV renderer writes the song to a .wav file.</p>
+      <figure>
+        <img src="shots/wav-renderer.png" width="632" height="400" alt="WAV renderer screen">
+        <figcaption>The WAV renderer screen.</figcaption>
+      </figure>
+      <p>Select 16-bit or 32-bit (float) output, the output rate and the amplification. Set the start position and the stop position. Export starts the render. The Render individual tracks option writes one file for each channel.</p>
+    </section>
+
+    <section id="disk-op">
+      <h2>Disk operations</h2>
+      <p>Disk op. loads and saves modules and samples.</p>
+      <figure>
+        <img src="shots/disk-op.png" width="632" height="400" alt="Disk operations screen">
+        <figcaption>The disk operations screen with a file list.</figcaption>
+      </figure>
+      <ul>
+        <li><b>File list:</b> the files in the current directory. Use the scroll bar to move.</li>
+        <li><b>Directory arrows</b> move to the parent directory or to a new one.</li>
+        <li><b>Save as:</b> the file format. The Item list selects a module, an instrument, a sample, a pattern or a track.</li>
+        <li><b>Buttons:</b> load, save, delete, rename, make a directory, refresh the list and set the path.</li>
+      </ul>
+    </section>
+
+    <section id="config">
+      <h2>Configuration</h2>
+      <p>Config opens the settings. Each page is a tab on the left.</p>
+
+      <figure>
+        <img src="shots/config-audio.png" width="632" height="400" alt="Configuration, audio page">
+        <figcaption>Audio settings.</figcaption>
+      </figure>
+      <p><b>Audio:</b> select the output device and the input device for sampling. Set the output rate, the latency and the bit depth. The page also holds the interpolation settings and the master volume.</p>
+
+      <figure>
+        <img src="shots/config-layout.png" width="632" height="400" alt="Configuration, layout page">
+        <figcaption>Layout settings.</figcaption>
+      </figure>
+      <p><b>Layout:</b> window size (Auto fit to 4x), fullscreen mode, stretched and pixel filter. Set the mouse pointer type here.</p>
+
+      <figure>
+        <img src="shots/config-misc.png" width="632" height="400" alt="Configuration, miscellaneous page">
+        <figcaption>Miscellaneous settings.</figcaption>
+      </figure>
+      <p><b>Miscellaneous:</b> file sorting, warnings, recording options, default directories and the MIDI input settings.</p>
+
+      <figure>
+        <img src="shots/config-vst3.png" width="632" height="400" alt="Configuration, VST page">
+        <figcaption>VST settings.</figcaption>
+      </figure>
+      <p><b>VST:</b> scan the plug-in folders and select the VST3 plug-ins for instruments and effects.</p>
+
+      <figure>
+        <img src="shots/config-midi.png" width="632" height="400" alt="Configuration, MIDI input page">
+        <figcaption>MIDI input settings.</figcaption>
+      </figure>
+      <p><b>MIDI input:</b> select the input device and the input options.</p>
+
+      <p>The buttons at the bottom reset, load or save the settings. Auto save writes the settings when the program closes.</p>
+    </section>
+
+    <section id="help">
+      <h2>Help</h2>
+      <p>Help opens the built-in help file. The subjects are listed on the left.</p>
+      <figure>
+        <img src="shots/help.png" width="632" height="400" alt="Help screen">
+        <figcaption>The help screen with the list of subjects.</figcaption>
+      </figure>
+      <p>Click a subject to show its page. Use the scroll bar to read long pages.</p>
+    </section>
+
+    <section id="about">
+      <h2>About</h2>
+      <p>About shows the program name, the version and the authors.</p>
+      <figure>
+        <img src="shots/about.png" width="632" height="400" alt="About screen">
+        <figcaption>The about screen with the Fasttracker II logo.</figcaption>
+      </figure>
+    </section>
+
+    <section id="nibbles">
+      <h2>Nibbles</h2>
+      <p>Nibbles is a small game that comes with the program.</p>
+      <figure>
+        <img src="shots/nibbles.png" width="632" height="400" alt="Nibbles game screen">
+        <figcaption>The Nibbles screen.</figcaption>
+      </figure>
+      <p>Select one or two players, the difficulty and the level options. Play starts the game.</p>
+    </section>
+
+    <section id="screenshots">
+      <h2>How the screenshots are made</h2>
+      <p>The program has a hidden switch that draws every screen and saves it as a BMP file. It does not need a person at the mouse and keyboard.</p>
+      <pre><code>ft2-clone-win32.exe --docs-shots=docs/shots</code></pre>
+      <p>The <code>docs/capture.py</code> script runs this switch, converts the BMP files to PNG and writes them to <code>docs/shots/</code>. To make new screenshots after a program change, run:</p>
+      <pre><code>python docs/capture.py</code></pre>
+      <p>The script needs Python and Pillow. The screenshots come from the render buffer of the program, so they show exactly the 632 × 400 pixel screen.</p>
+    </section>
+
+  </main>
+</div>
+
+<footer class="bottom">
+  <div class="wrap">
+    <p>Fasttracker 2 Clone Extended 2.31. Original Fasttracker II by Magnus “Vogue” Høgdahl and Fredrik “Mr.H” Huss.</p>
+  </div>
+</footer>
+
+</body>
+</html>
